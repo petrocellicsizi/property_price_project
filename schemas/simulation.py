@@ -20,7 +20,7 @@ class SimulationInputSchema(BaseModel):
         description="Újépítésű négyzetméterár HUF-ban"
     )
     renovation_cost_initial: float = Field(
-        default=2_500_000.0, 
+        default=5_500_000.0, 
         ge=0.0, 
         le=50_000_000.0, 
         description="Kezdeti berendezés, bútorozás, konyhagépek"
@@ -123,14 +123,42 @@ class SimulationInputSchema(BaseModel):
     )
     tbsz_enabled: bool = Field(
         default=True,
-        description="Tartós Befektetési Számla (TBSZ) használata, ami adómentessé teszi az alternatív hozamot"
+        description="Tartós Befektetési Számla (TBSZ) használata gördülő 5 éves évjáratokkal"
+    )
+    payment_timing: str = Field(
+        default="end",
+        description="Pénzáramlások időzítése: 'end' (hó végi utólagos) vagy 'begin' (hó eleji esedékes)"
+    )
+    risk_free_rate_annual: float = Field(
+        default=0.060,
+        ge=0.0,
+        le=0.25,
+        description="Kockázatmentes állampapír-hozam az APV adósságszolgálati diszkontáláshoz"
+    )
+    real_estate_discount_rate_annual: float = Field(
+        default=0.065,
+        ge=0.0,
+        le=0.25,
+        description="Tőkeáttétel nélküli ingatlanpiaci diszkontráta az APV értékeléshez"
+    )
+    csok_plusz_principal_huf: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=50_000_000.0,
+        description="518/2023. Korm. rendelet szerinti 3%-os CSOK Plusz hitelrész tőkeösszege"
+    )
+    csok_child_forgiveness_huf: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=50_000_000.0,
+        description="CSOK Plusz gyermekvállalási tőkeelengedés összege (2. gyermektől gyermekenként 10.000.000 Ft)"
     )
 
     @field_validator("down_payment_ratio")
     @classmethod
     def check_down_payment(cls, v: float) -> float:
         if v < 0.10:
-            raise ValueError("Az önerő aránya nem lehet alacsonyabb 10%-nál (MNB HFD rendelet).")
+            raise ValueError("Az önerő aránya nem lehet alacsonyabb 10%-nál (MNB HFM / adósságfék-rendelet).")
         return v
 
 

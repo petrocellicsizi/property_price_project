@@ -18,7 +18,7 @@ CRISIS_DEFINITIONS = {
         "duration_years": 10,
         "badge": "bg-danger text-white",
         "description": "Likviditási összeomlás, hitelpiaci lefagyás, lakásáresés és forintgyengülés.",
-        # Éves sokk faktorok: [ingatlanár_változás, bérletidíj_változás, részvény_hozam, infláció, kamatsokk_bázispont]
+        # Éves sokk faktorok: [ingatlanár_változás, bérletidíj_változás, részvény_hozam, infláció, kamatsokk_százalékpont]
         "timeline_shocks": [
             {"year": 1, "prop": -0.08, "rent": -0.05, "market": -0.38, "cpi": 0.061, "rate_jump": 3.5},
             {"year": 2, "prop": -0.07, "rent": -0.03, "market": 0.26,  "cpi": 0.042, "rate_jump": 2.0},
@@ -115,13 +115,14 @@ def run_crisis_replay(
     else:
         base_pmt = loan_0 / term_months if term_months > 0 else 0.0
 
-    # Idősorok inicializálása
+    # Idősorok inicializálása (konzisztensen 1.5% eladási tranzakciós költséggel t=0-kor is)
+    init_net_buy = (prop_price * 0.985) - loan_0
     timeline = [0]
-    crisis_buy_wealth = [initial_equity - upfront_fees]  # Day 0: Ingatlan piaci érték - hitel = önerő
-    crisis_rent_wealth = [initial_equity]                # Bérlő kezdeti tőkéje = önrész + induló díjak
+    crisis_buy_wealth = [round(init_net_buy, 0)]
+    crisis_rent_wealth = [round(initial_equity, 0)]
 
-    baseline_buy_wealth = [initial_equity - upfront_fees]
-    baseline_rent_wealth = [initial_equity]
+    baseline_buy_wealth = [round(init_net_buy, 0)]
+    baseline_rent_wealth = [round(initial_equity, 0)]
 
     # Változók nyomon követése
     current_prop_val = prop_price
@@ -134,9 +135,13 @@ def run_crisis_replay(
 
     cur_rent_wealth = initial_equity
     cur_baseline_rent_wealth = initial_equity
+    cur_buy_savings = 0.0
+    cur_baseline_buy_savings = 0.0
 
     cum_cpi = 1.0
-    max_buy_wealth = initial_equity - upfront_fees
+    cum_util_factor = 1.0
+    cum_baseline_cpi = 1.0
+    max_buy_wealth = init_net_buy
     max_rent_wealth = initial_equity
     max_buy_drawdown_pct = 0.0
     max_rent_drawdown_pct = 0.0
@@ -151,19 +156,21 @@ def run_crisis_replay(
         rent_growth = shock["rent"]
         market_ret = shock["market"]
         cpi = shock["cpi"]
-        rate_jump_bp = shock.get("rate_jump", 0.0)
-        util_jump = shock.get("utility_jump", 0.0)
+        rate_jump_pct_pt = shock.get("rate_jump", 0.0)
+        util_jump = shock.get("utility_jump", cpi)
 
         cum_cpi *= (1.0 + cpi)
+        cum_util_factor *= (1.0 + util_jump)
+        cum_baseline_cpi *= 1.035
 
         # 1. Ingatlan értékének alakulása
         current_prop_val *= (1.0 + prop_growth)
         current_baseline_prop_val *= 1.055  # Alappályán évi 5.5% növekedés
 
         # 2. Hitel törlesztése ebben az évben
-        # Ha a hitel NEM fix, akkor a kamatsokk megemeli a törlesztőt!
-        cur_rate_annual = float(loan_annual_rate) + (0.0 if is_loan_fixed else (rate_jump_bp / 100.0))
-        cur_rate_m = max(0.01, cur_rate_annual) / 12.0
+        # Ha a hitel NEM fix, akkor a kamatsokk (százalékpontban) megemeli a törlesztőt!
+        cur_rate_annual = float(loan_annual_rate) + (0.0 if is_loan_fixed else (rate_jump_pct_pt / 100.0))
+        cur_rate_m = max(0.0, cur_rate_annual) / 12.0
         rem_months = max(1, term_months - (idx * 12))
         
         if current_loan_bal > 0:
@@ -185,7 +192,7 @@ def run_crisis_replay(
 
         # Baseline hiteltörlesztés
         if current_baseline_loan_bal > 0:
-            b_rate_m = float(loan_annual_rate) / 12.0
+            b_rate_m = max(0.0, float(loan_annual_rate)) / 12.0
             base_annual_pmt = 0.0
             for _ in range(12):
                 if current_baseline_loan_bal <= 0:
@@ -198,31 +205,41 @@ def run_crisis_replay(
         else:
             base_annual_pmt = 0.0
 
-        # Saját lakás nettó vagyona (ingatlan - hitel - 1.5% eladási díj)
-        net_buy = (current_prop_val * 0.985) - current_loan_bal
-        net_baseline_buy = (current_baseline_prop_val * 0.985) - current_baseline_loan_bal
-
-        crisis_buy_wealth.append(round(net_buy, 0))
-        baseline_buy_wealth.append(round(net_baseline_buy, 0))
-
-        # 3. Bérlői portfólió alakulása
+        # 3. Bérlői és tulajdonosi megtakarítási portfólió szimmetrikus alakulása (Common Budget Framework)
         current_rent_val *= (1.0 + rent_growth)
         current_baseline_rent_val *= 1.045  # Alappályán évi 4.5% bérletidíj-infláció
 
         annual_rent_paid = current_rent_val * 12.0
-        annual_maintenance = current_prop_val * 0.01
+        annual_maintenance = (prop_price * 0.01) * cum_cpi
+        baseline_maintenance = (prop_price * 0.01) * cum_baseline_cpi
 
-        # Havi büdzsé különbség megtakarítása
-        buy_outflow = cur_annual_pmt + annual_maintenance + (common_cost_monthly * 12.0 * (1.0 + util_jump))
-        rent_outflow = annual_rent_paid + (common_cost_monthly * 12.0 * (1.0 + util_jump))
+        # Éves összkiadások (kumulatív rezsisokkal a válságpályán)
+        buy_outflow = cur_annual_pmt + annual_maintenance + (common_cost_monthly * 12.0 * cum_util_factor)
+        rent_outflow = annual_rent_paid + (common_cost_monthly * 12.0 * cum_util_factor)
+
+        baseline_buy_outflow = base_annual_pmt + baseline_maintenance + (common_cost_monthly * 12.0 * cum_baseline_cpi)
+        baseline_rent_outflow = (current_baseline_rent_val * 12.0) + (common_cost_monthly * 12.0 * cum_baseline_cpi)
         
-        diff_savings = max(0.0, buy_outflow - rent_outflow)
-        cashflow_shock_diff_sum += (buy_outflow - (base_pmt * 12.0 + annual_maintenance + common_cost_monthly * 12.0))
+        renter_diff_savings = max(0.0, buy_outflow - rent_outflow)
+        owner_diff_savings = max(0.0, rent_outflow - buy_outflow)
+        base_renter_savings = max(0.0, baseline_buy_outflow - baseline_rent_outflow)
+        base_owner_savings = max(0.0, baseline_rent_outflow - baseline_buy_outflow)
 
-        # Bérlő befektetési hozama a válságban vs alappályán (alapon 8%)
-        cur_rent_wealth = (cur_rent_wealth * (1.0 + market_ret)) + diff_savings
-        cur_baseline_rent_wealth = (cur_baseline_rent_wealth * 1.08) + max(0.0, (base_pmt * 12.0 + prop_price * 0.01) - (current_baseline_rent_val * 12.0))
+        cashflow_shock_diff_sum += (buy_outflow - baseline_buy_outflow)
 
+        # Bérlő és tulajdonos többletmegtakarításának hozama a válságban vs alappályán (alapon 7.0% benchmark)
+        cur_rent_wealth = (cur_rent_wealth * (1.0 + market_ret)) + renter_diff_savings
+        cur_buy_savings = (cur_buy_savings * (1.0 + market_ret)) + owner_diff_savings
+
+        cur_baseline_rent_wealth = (cur_baseline_rent_wealth * 1.07) + base_renter_savings
+        cur_baseline_buy_savings = (cur_baseline_buy_savings * 1.07) + base_owner_savings
+
+        # Saját lakás nettó vagyona (ingatlan 1.5% eladási díjjal csökkentve - hitel + felhalmozott megtakarítás)
+        net_buy = (current_prop_val * 0.985) - current_loan_bal + cur_buy_savings
+        net_baseline_buy = (current_baseline_prop_val * 0.985) - current_baseline_loan_bal + cur_baseline_buy_savings
+
+        crisis_buy_wealth.append(round(net_buy, 0))
+        baseline_buy_wealth.append(round(net_baseline_buy, 0))
         crisis_rent_wealth.append(round(cur_rent_wealth, 0))
         baseline_rent_wealth.append(round(cur_baseline_rent_wealth, 0))
 

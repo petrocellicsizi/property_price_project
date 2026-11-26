@@ -16,7 +16,7 @@ def calculate_jtm_limit(
 ) -> float:
     """
     Meghatározza a jogszabályi maximális JTM plafont (%) az MNB rendelet szerint.
-    - 800.000 Ft nettó jövedelemhatár (2026. január 1-től hatályos MNB szabályozás)
+    - 800.000 Ft nettó jövedelemhatár (2025. január 1-től hatályos MNB szabályozás)
     - Kamatperiódus hossza (5 évnél rövidebb, 5-10 év közötti, vagy legalább 10 év / fix)
     - Zöld minősítésű lakáshitel esetén min. 10 éves fixálás mellett jövedelemtől függetlenül 60%
     """
@@ -49,6 +49,7 @@ def calculate_creditworthiness(
     is_green_certified: bool = False,
     applicant_age: Optional[int] = None,
     bank_appraised_value_huf: Optional[float] = None,
+    override_monthly_payment_huf: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Részletes hitelbírálati és JTM vizsgálatot végez az MNB szabályok szerint.
@@ -65,10 +66,12 @@ def calculate_creditworthiness(
     # Zöld hitel esetén 0.5% kamatkedvezmény
     effective_rate = max(0.0, rate_annual - (0.5 if is_green_certified else 0.0))
 
-    # 1. Havi hiteltörlesztő kiszámítása (Francia annuitás)
+    # 1. Havi hiteltörlesztő kiszámítása (Francia annuitás vagy kombinált CSOK Plusz felülírás)
     total_months = term_years * 12
     monthly_rate = (effective_rate / 100.0) / 12.0
-    if principal <= 0:
+    if override_monthly_payment_huf is not None and override_monthly_payment_huf > 0:
+        new_monthly_pmt = float(override_monthly_payment_huf)
+    elif principal <= 0:
         new_monthly_pmt = 0.0
     elif monthly_rate <= 0:
         new_monthly_pmt = principal / total_months
@@ -97,21 +100,21 @@ def calculate_creditworthiness(
     else:
         max_loan_amount = available_pmt_capacity * total_months
 
-    # 7. Szükséges minimális nettó jövedelem az adott hitelhez
-    # Ha 800k alatt van a jövedelem, az 50%/35%/25% szabály érvényes (zöld hitelnél 60%), ha felette, a 60%/40%/30%
-    rate_low = calculate_jtm_limit(700_000.0, int_period, is_green_certified=is_green_certified) / 100.0
-    rate_high = calculate_jtm_limit(900_000.0, int_period, is_green_certified=is_green_certified) / 100.0
+    # 7. Szükséges minimális nettó jövedelem az adott hitelhez (lépcsős 800.000 Ft-os küszöbbel)
+    # 800.000 Ft alatt az 50%/35%/25% szabály érvényes (zöld hitelnél 60%), 800.000 Ft-tól a 60%/40%/30%
+    threshold = 800_000.0
+    rate_low = calculate_jtm_limit(threshold - 1.0, int_period, is_green_certified=is_green_certified) / 100.0
+    rate_high = calculate_jtm_limit(threshold, int_period, is_green_certified=is_green_certified) / 100.0
 
-    req_income_at_high = total_debt_service / rate_high
-    if req_income_at_high >= 800_000.0:
-        min_required_income = req_income_at_high
-    else:
+    if total_debt_service <= threshold * rate_low:
         min_required_income = total_debt_service / rate_low
+    else:
+        min_required_income = max(threshold, total_debt_service / rate_high)
 
     # 8. Hitelfedezeti arány (HFM / LTV) vizsgálata
-    # MNB 32/2014 rendelet: 90% HFM (10% önerő) a legfeljebb 41 éves első lakásvásárlókra vagy minősített zöld lakáshitelre vonatkozik
+    # MNB 32/2014 rendelet: 90% HFM (10% önerő) a 41. életévüket be nem töltött (< 41 év) első lakásvásárlókra vagy minősített zöld lakáshitelre vonatkozik
     is_eligible_90_ltv = is_green_certified or (
-        is_first_home_buyer and (applicant_age is None or applicant_age <= 41)
+        is_first_home_buyer and (applicant_age is None or applicant_age < 41)
     )
     max_allowed_ltv = 90.0 if is_eligible_90_ltv else 80.0
             
@@ -182,7 +185,7 @@ def calculate_creditworthiness(
         )
     if not is_first_home_buyer and prop_price > 0 and current_ltv_pct > 80.0:
         recommendations.append(
-            "Amennyiben legfeljebb 41 éves első lakásvásárló vagy, a jogszabály 10% minimális önerőt enged meg (90% HFM), "
+            "Amennyiben 41 év alatti (41. életévét még be nem töltött) első lakásvásárló vagy, a jogszabály 10% minimális önerőt enged meg (90% HFM), "
             "amely azonnal jóváhagyhatóvá teheti az igénylést!"
         )
     if is_green_certified:
@@ -218,7 +221,7 @@ def calculate_creditworthiness(
 
     for inc in income_steps:
         # Fix (10+ év)
-        lim_fix = calculate_jtm_limit(inc, 10.0) / 100.0
+        lim_fix = calculate_jtm_limit(inc, 10.0, is_green_certified=is_green_certified) / 100.0
         cap_fix = max(0.0, inc * lim_fix - existing_loans - cc_monthly_burden)
         if monthly_rate > 0:
             factor = math.pow(1.0 + monthly_rate, total_months)

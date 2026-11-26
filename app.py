@@ -183,6 +183,11 @@ def calculate_metrics():
     csok_eligible = csok_plusz and csok_cap > 0.0
     applied_transfer_tax_rate = 0.0 if csok_eligible else base_params.get("transfer_tax_rate", 0.04)
     csok_plusz_principal = min(loan_amount, csok_cap) if csok_eligible else 0.0
+    csok_second_child_forgiveness = bool(loan.get("csok_second_child_forgiveness", False))
+    csok_forgiveness_children = max(0, int(parse_clean_number(loan.get("csok_forgiveness_children", 0))))
+    forgiveness_count = max(csok_forgiveness_children, 1 if csok_second_child_forgiveness else 0)
+    csok_child_forgiveness_huf = (forgiveness_count * 10_000_000.0) if csok_eligible else 0.0
+    csok_forgiveness_month = max(1, int(parse_clean_number(loan.get("csok_forgiveness_month", 36)) or 36))
 
     babavaro = bool(loan.get("babavaro", False))
     babavaro_under_90 = bool(loan.get("babavaro_under_90", True))
@@ -237,6 +242,8 @@ def calculate_metrics():
         "loan_principal_huf": loan_amount,
         "babavaro_principal_huf": babavaro_in_down,
         "csok_plusz_principal_huf": csok_plusz_principal,
+        "csok_child_forgiveness_huf": csok_child_forgiveness_huf,
+        "csok_forgiveness_month": csok_forgiveness_month,
         "monthly_payment_override_huf": manual_pmt if manual_pmt > 0 else None,
         "transfer_tax_rate": applied_transfer_tax_rate,
         "legal_fee_rate": (lawyer_fee / price_total) if price_total > 0 else parse_clean_number(prop.get("lawyer_fee_pct", base_params.get("legal_fee_rate", 0.01) * 100)) / 100.0,
@@ -251,7 +258,12 @@ def calculate_metrics():
         "initial_rent_monthly": rent_monthly,
         "opportunity_cost_rate_annual": inv_return_pct / 100.0,
         "tbsz_enabled": inv.get("tbsz_enabled", True),
+        "payment_timing": inv.get("payment_timing", "end"),
     }
+    if "risk_free_rate_annual_pct" in inv and inv.get("risk_free_rate_annual_pct") is not None:
+        sim_params["risk_free_rate_annual"] = parse_clean_number(inv["risk_free_rate_annual_pct"]) / 100.0
+    if "real_estate_discount_rate_annual_pct" in inv and inv.get("real_estate_discount_rate_annual_pct") is not None:
+        sim_params["real_estate_discount_rate_annual"] = parse_clean_number(inv["real_estate_discount_rate_annual_pct"]) / 100.0
     if "discount_rate_annual_pct" in inv and inv.get("discount_rate_annual_pct") is not None:
         sim_params["discount_rate_annual"] = parse_clean_number(inv["discount_rate_annual_pct"]) / 100.0
     
@@ -400,11 +412,36 @@ def creditworthiness_endpoint():
     net_income = float(payload.get("net_monthly_income_huf", 850_000.0))
     loan_principal = float(payload.get("loan_principal_huf", 60_000_000.0))
     annual_rate = float(payload.get("annual_interest_rate_pct", 6.5))
-    csok_plusz = bool(payload.get("csok_plusz", False))
-    if csok_plusz:
-        annual_rate = min(3.0, annual_rate)
-
     loan_term = int(payload.get("loan_term_years", 20))
+    prop_price = float(payload.get("property_price_huf", 80_000_000.0))
+    size_sqm = float(payload.get("property_size_sqm", 52.0))
+    is_green = bool(payload.get("is_green_certified", False))
+
+    csok_plusz = bool(payload.get("csok_plusz", False))
+    override_pmt = None
+    if csok_plusz and loan_principal > 0 and loan_term > 0:
+        # 518/2023. (XI. 30.) Korm. rendelet: alapterület szerinti CSOK Plusz plafon és 2–N. évi törlesztő JTM-vizsgálathoz
+        csok_cap = 50_000_000.0 if size_sqm >= 60.0 else (30_000_000.0 if size_sqm >= 50.0 else (15_000_000.0 if size_sqm >= 40.0 else 0.0))
+        csok_tranche = min(loan_principal, csok_cap)
+        mkt_tranche = max(0.0, loan_principal - csok_tranche)
+        total_m = loan_term * 12
+        rem_csok_m = max(1, total_m - 12)
+        r_csok_m = (min(3.0, annual_rate) / 100.0) / 12.0
+        eff_mkt_rate = max(0.0, annual_rate - (0.5 if is_green else 0.0))
+        r_mkt_m = (eff_mkt_rate / 100.0) / 12.0
+
+        pmt_c = (
+            csok_tranche * (r_csok_m * (1.0 + r_csok_m) ** rem_csok_m) / ((1.0 + r_csok_m) ** rem_csok_m - 1.0)
+            if (csok_tranche > 0 and r_csok_m > 0)
+            else (csok_tranche / rem_csok_m if csok_tranche > 0 else 0.0)
+        )
+        pmt_m = (
+            mkt_tranche * (r_mkt_m * (1.0 + r_mkt_m) ** total_m) / ((1.0 + r_mkt_m) ** total_m - 1.0)
+            if (mkt_tranche > 0 and r_mkt_m > 0)
+            else (mkt_tranche / total_m if mkt_tranche > 0 else 0.0)
+        )
+        override_pmt = pmt_c + pmt_m
+
     interest_period = payload.get("interest_period_years")
     if interest_period is not None:
         interest_period = float(interest_period)
@@ -414,13 +451,11 @@ def creditworthiness_endpoint():
     existing_loans = float(payload.get("existing_monthly_loans_huf", 0.0))
     babavaro = bool(payload.get("babavaro", False))
     if babavaro:
-        # Babaváró havi adósságszolgálata (~50.416 Ft/hó)
-        existing_loans += 50_416.0
+        # Babaváró havi adósságszolgálata (~50.417 Ft/hó)
+        existing_loans += 50_417.0
 
     credit_card_limits = float(payload.get("credit_card_limits_huf", 0.0))
-    prop_price = float(payload.get("property_price_huf", 80_000_000.0))
     is_first_buyer = bool(payload.get("is_first_home_buyer", False))
-    is_green = bool(payload.get("is_green_certified", False))
     applicant_age = payload.get("applicant_age")
     if applicant_age is not None:
         applicant_age = int(applicant_age)
@@ -440,7 +475,8 @@ def creditworthiness_endpoint():
         is_first_home_buyer=is_first_buyer,
         is_green_certified=is_green,
         applicant_age=applicant_age,
-        bank_appraised_value_huf=bank_appraised_val
+        bank_appraised_value_huf=bank_appraised_val,
+        override_monthly_payment_huf=override_pmt,
     )
 
     return jsonify({"status": "success", "data": result}), 200

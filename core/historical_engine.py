@@ -380,9 +380,9 @@ class HistoricalEngine:
             ltv_values.append(round(min(100.0, max(0.0, ltv)), 1))
             
             # Pénzügyileg egzakt IRR pénzáramlások:
-            # - Tőkepiaci portfólióknál kizárólag a ténylegesen befektetett tőke (-rent_invest_huf), nem a lakbérfogyasztás!
-            # - Ingatlannál a bérléshez viszonyított többlet-tőkebefektetés (-rent_invest_huf, ill. megtakarításkor -buy_savings_huf + végén owner_savings)
-            cf_re.append(-max(0.0, buy_costs - rent_costs) - buy_savings_huf)
+            # - Mind a tőkepiaci portfóliónál, mind az ingatlannál kizárólag a bérléshez viszonyított tényleges többlet-tőkebefizetés (-rent_invest_huf) külső cash-flow!
+            #   Amikor az ingatlan fenntartása olcsóbbá válik a bérletnél, a képződő buy_savings_huf az ingatlan belső lakbér-hozadékának újrabefektetése, nem újabb külső tőkeinjekció.
+            cf_re.append(-rent_invest_huf)
             cf_sp.append(-rent_invest_huf)
             cf_sp_hedged.append(-rent_invest_huf)
             cf_bond.append(-rent_invest_huf)
@@ -392,8 +392,9 @@ class HistoricalEngine:
         final_sp_val = sp500_net_worth[-1]
         final_sp_hedged_val = sp500_hedged_net_worth[-1]
         final_bond_val = allampapir_net_worth[-1]
+        final_bux_val = bux_net_worth[-1]
         
-        # Adózás (ha TBSZ nincs bekapcsolva):
+        # Adózás (ha TBSZ nincs bekapcsolva - Szja tv. 67/A. § ETÜ 15% SZJA a tőzsdei indexeken):
         if not tbsz_enabled:
             sp500_profit = max(0, final_sp_val - total_invested_sp500_huf)
             final_sp_val -= int(sp500_profit * 0.15)
@@ -402,6 +403,10 @@ class HistoricalEngine:
             sp500_h_profit = max(0, final_sp_hedged_val - total_invested_sp500_huf)
             final_sp_hedged_val -= int(sp500_h_profit * 0.15)
             sp500_hedged_net_worth[-1] = int(final_sp_hedged_val)
+
+            bux_profit = max(0, final_bux_val - total_invested_sp500_huf)
+            final_bux_val -= int(bux_profit * 0.15)
+            bux_net_worth[-1] = int(final_bux_val)
         
         # Ha a felhasználó a fedezett módot választotta fő S&P 500-ként
         display_sp_values = sp500_hedged_net_worth if fx_hedged else sp500_net_worth

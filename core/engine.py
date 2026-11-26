@@ -36,8 +36,10 @@ class QuantitativeSimulationEngine:
         total_months: int,
         moratorium_months: int = 0,
         manual_pmt: Optional[float] = None,
+        forgiveness_amount: float = 0.0,
+        forgiveness_month: int = 36,
     ):
-        """Francia annuitásos (vagy 1. évi kamatmoratóriumos CSOK Plusz) törlesztési pálya."""
+        """Francia annuitásos (vagy 1. évi kamatmoratóriumos és gyermekvállalási tőkeelengedéses CSOK Plusz) törlesztési pálya."""
         balance = np.zeros(total_months)
         interest_paid = np.zeros(total_months)
         principal_paid = np.zeros(total_months)
@@ -50,9 +52,12 @@ class QuantitativeSimulationEngine:
         r_m = max(0.0, min(1.0, annual_rate)) / 12.0
         active_months = min(contract_months, total_months)
         mora_m = max(0, min(moratorium_months, contract_months - 1))
+        forgive_amt = max(0.0, float(forgiveness_amount))
+        forgive_idx = max(0, int(forgiveness_month) - 1)  # 1-alapú hónap -> 0-alapú index
 
-        if mora_m > 0 and manual_pmt is None:
-            # CSOK Plusz (518/2023. Korm. rendelet): első 12 hónapban csak kamatfizetés
+        if (mora_m > 0 or forgive_amt > 0) and manual_pmt is None:
+            # CSOK Plusz (518/2023. Korm. rendelet): első 12 hónapban csak kamatfizetés,
+            # 2. gyermektől pedig 10.000.000 Ft tőkeelengedés és törlesztő-újraszámítás
             rem_contract = contract_months - mora_m
             if r_m > 0:
                 factor = (1.0 + r_m) ** rem_contract
@@ -62,6 +67,21 @@ class QuantitativeSimulationEngine:
             headline_pmt = amort_pmt
             cur_bal = principal
             for m in range(active_months):
+                if forgive_amt > 0 and m == forgive_idx and cur_bal > 0:
+                    cur_bal = max(0.0, cur_bal - forgive_amt)
+                    rem_m = max(1, contract_months - m)
+                    if cur_bal <= 0:
+                        amort_pmt = 0.0
+                    elif r_m > 0:
+                        f_rem = (1.0 + r_m) ** rem_m
+                        amort_pmt = cur_bal * (r_m * f_rem) / (f_rem - 1.0)
+                    else:
+                        amort_pmt = cur_bal / rem_m
+
+                if cur_bal <= 0:
+                    balance[m] = 0.0
+                    continue
+
                 if m < mora_m:
                     m_int = cur_bal * r_m
                     monthly_pmt_vec[m] = m_int
@@ -144,7 +164,7 @@ class QuantitativeSimulationEngine:
         
         tax_rate = max(0.0, float(self.params.get("transfer_tax_rate", 0.04)))
         legal_rate = max(0.0, float(self.params.get("legal_fee_rate", 0.01)))
-        renovation_initial = max(0.0, float(self.params.get("renovation_cost_initial", 2_500_000.0)))
+        renovation_initial = max(0.0, float(self.params.get("renovation_cost_initial", 5_500_000.0)))
         other_fees = max(0.0, float(self.params.get("other_fees_huf", self.params.get("other_fees_initial", 120_000.0))))
         
         initial_upfront_fees = (property_val_0 * (tax_rate + legal_rate)) + renovation_initial + other_fees
@@ -160,10 +180,12 @@ class QuantitativeSimulationEngine:
         else:
             loan_principal_0 = max(0.0, property_val_0 - down_payment)
 
-        # 2. Hitel amortizációs pálya (Francia annuitás + opcionális CSOK Plusz tranche bontás)
+        # 2. Hitel amortizációs pálya (Francia annuitás + opcionális CSOK Plusz tranche bontás és tőkeelengedés)
         loan_annual_rate = max(0.0, min(1.0, float(self.params.get("loan_interest_rate_annual", 0.065))))
         csok_plusz_principal = max(0.0, min(loan_principal_0, float(self.params.get("csok_plusz_principal_huf", 0.0))))
         csok_moratorium_m = int(self.params.get("csok_moratorium_months", 12 if csok_plusz_principal > 0 else 0))
+        csok_forgiveness_huf = max(0.0, float(self.params.get("csok_child_forgiveness_huf", 0.0)))
+        csok_forgiveness_m = max(1, int(self.params.get("csok_forgiveness_month", 36)))
         manual_pmt_override = self.params.get("monthly_payment_override_huf")
         if manual_pmt_override is not None:
             manual_pmt_override = float(manual_pmt_override) if float(manual_pmt_override) > 0 else None
@@ -172,7 +194,13 @@ class QuantitativeSimulationEngine:
             csok_rate = min(0.03, loan_annual_rate) if loan_annual_rate > 0 else 0.0
             mkt_principal = max(0.0, loan_principal_0 - csok_plusz_principal)
             pmt_csok, vec_csok, bal_csok, int_csok, prin_csok = self._compute_annuity_schedule(
-                csok_plusz_principal, csok_rate, self.contract_loan_months, self.total_months, moratorium_months=csok_moratorium_m
+                csok_plusz_principal,
+                csok_rate,
+                self.contract_loan_months,
+                self.total_months,
+                moratorium_months=csok_moratorium_m,
+                forgiveness_amount=csok_forgiveness_huf,
+                forgiveness_month=csok_forgiveness_m,
             )
             pmt_mkt, vec_mkt, bal_mkt, int_mkt, prin_mkt = self._compute_annuity_schedule(
                 mkt_principal, loan_annual_rate, self.contract_loan_months, self.total_months, moratorium_months=0
@@ -214,6 +242,10 @@ class QuantitativeSimulationEngine:
         if babavaro_monthly_pmt > 0:
             babavaro_active_months = min(240, self.total_months)
             monthly_buy_pmt[:babavaro_active_months] += babavaro_monthly_pmt
+            bv_debt_0 = max(babavaro_principal, float(self.params.get("babavaro_total_debt_huf", babavaro_principal)))
+            if bv_debt_0 > 0:
+                bv_balance_traj = bv_debt_0 * np.maximum(0.0, 1.0 - (self.t / 240.0))
+                loan_balance = loan_balance + bv_balance_traj
 
         monthly_buy_outflow = monthly_buy_pmt + maintenance_traj + common_cost_traj
 
@@ -221,8 +253,14 @@ class QuantitativeSimulationEngine:
         sale_fee_rate = float(self.params.get("sale_transaction_fee_rate", 0.015))
         buy_net_worth = (property_value_traj * (1.0 - sale_fee_rate)) - loan_balance
 
-        # 5. Bérlői pálya és Alternatív Tőkepiaci Portfólió
-        rent_initial_monthly = max(0.0, float(self.params.get("initial_rent_monthly", 270_000.0)))
+        # 5. Bérlői pálya és Alternatív Tőkepiaci Portfólió (gördülő TBSZ-évjáratokkal és időzítéssel)
+        if "monthly_rent" in self.params and (
+            "initial_rent_monthly" not in self.params or float(self.params["initial_rent_monthly"]) == 270_000.0
+        ):
+            raw_rent_init = self.params["monthly_rent"]
+        else:
+            raw_rent_init = self.params.get("initial_rent_monthly", 270_000.0)
+        rent_initial_monthly = max(0.0, float(raw_rent_init))
         rent_traj = rent_initial_monthly * (1.0 + g_rent_m)**self.t
         
         # A bérlő havi kiadása: Bérleti díj + Rezsi (ugyanaz a rezsi, mint a tulajdonosnál)
@@ -231,6 +269,8 @@ class QuantitativeSimulationEngine:
         # Bérlő kezdeti vagyona = a vásárláshoz szükséges teljes saját készpénz és induló díjak
         r_opp_annual = max(-0.95, min(1.50, float(self.params.get("opportunity_cost_rate_annual", 0.07))))
         is_tbsz = bool(self.params.get("tbsz_enabled", True))
+        payment_timing = str(self.params.get("payment_timing", "end")).lower()
+        is_annuity_due = payment_timing in ("begin", "due", "annuity_due", "esedekes")
         r_opp_m = (1.0 + r_opp_annual)**(1.0 / 12.0) - 1.0
         
         # Közös költségvetés: A havi maximális kiadás a kettő közül
@@ -248,45 +288,90 @@ class QuantitativeSimulationEngine:
         collected_rent = rent_traj * (1.0 - btl_vacancy_rate)
         rent_traj_net = collected_rent * (1.0 - tax_on_rent_rate - btl_management_rate)
         
-        btl_investment_monthly = budget_m - monthly_rent_outflow + rent_traj_net - monthly_buy_pmt - maintenance_traj
+        btl_investment_monthly = (
+            budget_m
+            - monthly_rent_outflow
+            + rent_traj_net
+            - monthly_buy_pmt
+            - maintenance_traj
+            - (btl_vacancy_rate * common_cost_traj)
+        )
         
         rent_portfolio = np.zeros(self.total_months)
         buy_portfolio = np.zeros(self.total_months)
         btl_portfolio = np.zeros(self.total_months)
         
-        rent_wealth_gross = initial_equity_needed
-        buy_wealth_gross = 0.0
+        # Gördülő éves TBSZ-kohorszok (Szja tv. 67/B. §) vs. normál ÉP számla (Szja tv. 67/A. § ETÜ 15% SZJA)
+        n_cohorts = self.sim_years
+        rent_c_gross = np.zeros(n_cohorts)
+        rent_c_inv = np.zeros(n_cohorts)
+        buy_c_gross = np.zeros(n_cohorts)
+        buy_c_inv = np.zeros(n_cohorts)
+        rent_c_gross[0] = initial_equity_needed
+        rent_c_inv[0] = initial_equity_needed
         btl_wealth = 0.0
-        cum_rent_invested = initial_equity_needed
-        cum_buy_invested = 0.0
+        btl_inv_cum = 0.0
 
-        # Adókulcs meghatározása (Szja tv. 67/A. § ETÜ realizációkori 15% SZJA vs. 67/B. § TBSZ 5 éves adómentesség)
         if not is_tbsz:
-            realized_tax_rate = 0.15
-        elif self.total_months < 36:
-            realized_tax_rate = 0.28  # 3 éven belüli TBSZ feltörés: 15% SZJA + 13% szocho
-        elif self.total_months < 60:
-            realized_tax_rate = 0.18  # 3-5 év közötti TBSZ feltörés: 10% SZJA + 8% szocho
+            headline_tax_rate = 0.15
+        elif self.total_months < 48:
+            headline_tax_rate = 0.28
+        elif self.total_months < 72:
+            headline_tax_rate = 0.18
         else:
-            realized_tax_rate = 0.0   # 5+ éves tartós TBSZ periódus: 0% adó
+            headline_tax_rate = 0.0
+
+        cohort_indices = np.arange(n_cohorts)
 
         for m in range(self.total_months):
-            rent_wealth_gross = rent_wealth_gross * (1.0 + r_opp_m) + rent_investment_monthly[m]
-            cum_rent_invested += rent_investment_monthly[m]
-            rent_gain = max(0.0, rent_wealth_gross - cum_rent_invested)
-            rent_portfolio[m] = rent_wealth_gross - (rent_gain * realized_tax_rate)
+            c_cur = min(m // 12, n_cohorts - 1)
+            s = c_cur + 1
+
+            if is_annuity_due:
+                rent_c_gross[c_cur] += rent_investment_monthly[m]
+                rent_c_inv[c_cur] += rent_investment_monthly[m]
+                rent_c_gross[:s] *= (1.0 + r_opp_m)
+
+                buy_c_gross[c_cur] += buy_investment_monthly[m]
+                buy_c_inv[c_cur] += buy_investment_monthly[m]
+                buy_c_gross[:s] *= (1.0 + r_opp_m)
+            else:
+                rent_c_gross[:s] *= (1.0 + r_opp_m)
+                rent_c_gross[c_cur] += rent_investment_monthly[m]
+                rent_c_inv[c_cur] += rent_investment_monthly[m]
+
+                buy_c_gross[:s] *= (1.0 + r_opp_m)
+                buy_c_gross[c_cur] += buy_investment_monthly[m]
+                buy_c_inv[c_cur] += buy_investment_monthly[m]
+
+            if is_tbsz:
+                # Szja tv. 67/B. §: a számlanyitás éve (0. gyűjtőév, 12 hó) nem számít bele a 36/60 hónapos lekötési időszakba
+                lekotesi_months = (m + 1) - (cohort_indices[:s] + 1) * 12
+                c_tax_rates = np.where(lekotesi_months >= 60, 0.0, np.where(lekotesi_months >= 36, 0.18, 0.28))
+                rent_gains = np.maximum(0.0, rent_c_gross[:s] - rent_c_inv[:s])
+                rent_portfolio[m] = float(np.sum(rent_c_gross[:s] - rent_gains * c_tax_rates))
+
+                buy_gains = np.maximum(0.0, buy_c_gross[:s] - buy_c_inv[:s])
+                buy_portfolio[m] = float(np.sum(buy_c_gross[:s] - buy_gains * c_tax_rates))
+            else:
+                rent_tot_g = float(np.sum(rent_c_gross[:s]))
+                rent_tot_i = float(np.sum(rent_c_inv[:s]))
+                rent_portfolio[m] = rent_tot_g - max(0.0, rent_tot_g - rent_tot_i) * 0.15
+
+                buy_tot_g = float(np.sum(buy_c_gross[:s]))
+                buy_tot_i = float(np.sum(buy_c_inv[:s]))
+                buy_portfolio[m] = buy_tot_g - max(0.0, buy_tot_g - buy_tot_i) * 0.15
             
-            buy_wealth_gross = buy_wealth_gross * (1.0 + r_opp_m) + buy_investment_monthly[m]
-            cum_buy_invested += buy_investment_monthly[m]
-            buy_gain = max(0.0, buy_wealth_gross - cum_buy_invested)
-            buy_portfolio[m] = buy_wealth_gross - (buy_gain * realized_tax_rate)
-            
+            btl_inv_cum += btl_investment_monthly[m]
             if btl_wealth >= 0:
-                btl_wealth = btl_wealth * (1.0 + r_opp_m) + btl_investment_monthly[m]
+                btl_wealth = (btl_wealth + btl_investment_monthly[m]) * (1.0 + r_opp_m) if is_annuity_due else btl_wealth * (1.0 + r_opp_m) + btl_investment_monthly[m]
             else:
                 borrow_rate_m = r_loan_m if r_loan_m > 0 else 0.05 / 12.0
-                btl_wealth = btl_wealth * (1.0 + borrow_rate_m) + btl_investment_monthly[m]
-            btl_portfolio[m] = btl_wealth
+                btl_wealth = (btl_wealth + btl_investment_monthly[m]) * (1.0 + borrow_rate_m) if is_annuity_due else btl_wealth * (1.0 + borrow_rate_m) + btl_investment_monthly[m]
+            if not is_tbsz and btl_wealth > 0:
+                btl_portfolio[m] = btl_wealth - max(0.0, btl_wealth - max(0.0, btl_inv_cum)) * 0.15
+            else:
+                btl_portfolio[m] = btl_wealth
 
         # Ingatlan tőkeértéke (eladási költséggel és hitellel csökkentve)
         property_equity = buy_net_worth
@@ -315,41 +400,95 @@ class QuantitativeSimulationEngine:
                 durable_year = round(durable_month / 12.0, 2)
                 break
 
-        bep_month = durable_month if durable_month is not None else first_bep_month
-        bep_year = durable_year if durable_year is not None else first_bep_year
+        # A (8) egyenlet értelmében kizárólag a tartós fordulópont (durable_month) minősül megtérülésnek
+        bep_month = durable_month
+        bep_year = durable_year
 
-        # 7. Diszkontált Cash-Flow (DCF) és Jelenérték (NPV)
+        # 7. Diszkontált Cash-Flow (DCF), Esedékességi korrekció és Kockázattal korrigált jelenérték (APV)
         raw_disc = self.params.get("discount_rate_annual")
-        eff_opp_after_tax = r_opp_annual * (1.0 - realized_tax_rate)
+        eff_opp_after_tax = r_opp_annual * (1.0 - headline_tax_rate)
         discount_annual = max(-0.95, min(1.50, float(raw_disc if raw_disc is not None else eff_opp_after_tax)))
         r_disc_m = (1.0 + discount_annual)**(1.0 / 12.0) - 1.0
-        discount_factors = 1.0 / ((1.0 + r_disc_m)**self.t)
+        t_flow = (self.t - 1) if is_annuity_due else self.t
+        df_flow = 1.0 / ((1.0 + r_disc_m)**t_flow)
+        df_term = 1.0 / ((1.0 + r_disc_m)**self.t)
         
-        # DCF-hez a teljes havi cash-outflow-t vesszük figyelembe (kiadás + befektetett összeg)
+        # Egységes diszkontrátájú DCF-pályák
         total_outflow_buy = monthly_buy_outflow + buy_investment_monthly
         total_outflow_rent = monthly_rent_outflow + rent_investment_monthly
-        
-        # NPV profilok: mindkét oldal pontosan megterhelve az induló tőkeszükséglettel
-        dcf_buy = np.cumsum(-total_outflow_buy * discount_factors) - initial_equity_needed + (buy_net_worth * discount_factors)
-        dcf_rent = np.cumsum(-total_outflow_rent * discount_factors) - initial_equity_needed + (rent_portfolio * discount_factors)
+        dcf_buy = np.cumsum(-total_outflow_buy * df_flow) - initial_equity_needed + (buy_net_worth * df_term)
+        dcf_rent = np.cumsum(-total_outflow_rent * df_flow) - initial_equity_needed + (rent_portfolio * df_term)
+
+        # Kockázattal korrigált jelenérték (Adjusted Present Value - APV, Myers 1974):
+        # - Szerződéses hitel-adósságszolgálat diszkontálása a piaci jelzáloghitel-kamattal (r_d):
+        #   piaci hitelnél a finanszírozási NPV = 0 Ft, míg a 3%-os CSOK Plusz kamatszubvenció jelenértéke egzaktul elkülönül
+        # - Ingatlanüzemeltetési/lakbér-pénzáramlások és ingatlan-maradványérték diszkontálása tőkeáttétel nélküli ingatlanhozammal (r_RE)
+        # - Tőkepiaci részvényportfólió pénzáramlásainak diszkontálása részvénypiaci elvárt hozammal (r_eq)
+        default_mkt_debt = loan_annual_rate if loan_annual_rate > 0.03 else 0.065
+        mkt_debt_annual = max(0.0, min(1.50, float(self.params.get("market_debt_discount_rate_annual", default_mkt_debt))))
+        re_disc_annual = max(-0.95, min(1.50, float(self.params.get("real_estate_discount_rate_annual", 0.065))))
+        r_debt_m = mkt_debt_annual / 12.0
+        r_re_m = (1.0 + re_disc_annual)**(1.0 / 12.0) - 1.0
+        r_eq_m = (1.0 + max(-0.95, min(1.50, r_opp_annual)))**(1.0 / 12.0) - 1.0
+
+        df_debt_flow = 1.0 / ((1.0 + r_debt_m)**t_flow)
+        df_debt_term = 1.0 / ((1.0 + r_debt_m)**self.t)
+        df_re_flow = 1.0 / ((1.0 + r_re_m)**t_flow)
+        df_re_term = 1.0 / ((1.0 + r_re_m)**self.t)
+        df_eq_flow = 1.0 / ((1.0 + r_eq_m)**t_flow)
+        df_eq_term = 1.0 / ((1.0 + r_eq_m)**self.t)
+
+        net_prop_terminal = property_value_traj * (1.0 - sale_fee_rate)
+        dcf_risk_adj_buy = (
+            -initial_equity_needed
+            + np.cumsum(-monthly_buy_pmt * df_debt_flow)
+            - (loan_balance * df_debt_term)
+            + np.cumsum(-(maintenance_traj + common_cost_traj) * df_re_flow)
+            + (net_prop_terminal * df_re_term)
+            + np.cumsum(-buy_investment_monthly * df_eq_flow)
+            + (buy_portfolio * df_eq_term)
+        )
+        dcf_risk_adj_rent = (
+            np.cumsum(-monthly_rent_outflow * df_re_flow)
+            - initial_equity_needed
+            + np.cumsum(-rent_investment_monthly * df_eq_flow)
+            + (rent_portfolio * df_eq_term)
+        )
 
         # Összegző metrikák
         total_interest = float(np.sum(loan_interest_paid))
         total_rent_paid = float(np.sum(rent_traj))
         total_maintenance_paid = float(np.sum(maintenance_traj + common_cost_traj))
 
-        # 8. Új kimutatások: Dead Money, LTV, Real Wealth, ROE, Price-to-Rent
-        # Halott pénz (Dead Money)
+        # 8. Kimutatások: Dead Money, LTV, Real Wealth, Vagyontöbbszöröző CAGR és valódi saját tőke IRR (ROE)
         total_buy_dead_money = float(initial_upfront_fees) + float(total_interest) + float(total_maintenance_paid)
         total_rent_dead_money = float(total_rent_paid) + float(np.sum(common_cost_traj))
         
-        # Tőkearányos megtérülés (ROE / CAGR of Equity)
+        # Vagyontöbbszöröző ráta az induló saját tőkére vetítve ((W_T / E_0)^(1/N) - 1)
         cagr_equity = 0.0
         if initial_equity_needed > 0:
             if buy_net_worth[-1] <= 0:
                 cagr_equity = -1.0
             else:
                 cagr_equity = (buy_net_worth[-1] / initial_equity_needed) ** (1.0 / self.sim_years) - 1.0
+
+        # Valódi tőkeáttételes saját tőke belső megtérülési ráta (IRR / ROE):
+        # figyelembe veszi a t=0 induló tőkét (-E_0) ÉS a bérlés feletti havi többlet-tőkebefizetéseket (-rent_investment_monthly)
+        irr_equity = 0.0
+        if initial_equity_needed > 0 and buy_net_worth[-1] > 0:
+            low_r, high_r = -0.05, 0.15
+            exponents = self.t
+            excess_buy_cf = -rent_investment_monthly
+            term_val = float(buy_net_worth[-1])
+            for _ in range(60):
+                mid_r = 0.5 * (low_r + high_r)
+                disc_vec = (1.0 + mid_r) ** (-exponents)
+                npv_val = -initial_equity_needed + float(np.sum(excess_buy_cf * disc_vec)) + term_val * float(disc_vec[-1])
+                if npv_val > 0:
+                    low_r = mid_r
+                else:
+                    high_r = mid_r
+            irr_equity = (1.0 + 0.5 * (low_r + high_r)) ** 12.0 - 1.0
             
         # LTV (Loan-to-Value) pálya
         ltv_traj = loan_balance / property_value_traj
@@ -396,6 +535,7 @@ class QuantitativeSimulationEngine:
                 "total_buy_dead_money": round(total_buy_dead_money, 0),
                 "total_rent_dead_money": round(total_rent_dead_money, 0),
                 "cagr_equity_pct": round(cagr_equity * 100.0, 2),
+                "irr_equity_pct": round(irr_equity * 100.0, 2),
                 "price_to_rent_ratio": round(price_to_rent, 2),
                 "gross_yield_pct": round(gross_yield * 100.0, 2),
                 "terminal_real_buy_net_worth": round(float(real_buy_net_worth[-1]), 0),
@@ -403,6 +543,10 @@ class QuantitativeSimulationEngine:
                 "npv_buy": round(float(dcf_buy[-1]), 0),
                 "npv_rent": round(float(dcf_rent[-1]), 0),
                 "npv_advantage_buy": round(float(dcf_buy[-1] - dcf_rent[-1]), 0),
+                "npv_risk_adjusted_buy": round(float(dcf_risk_adj_buy[-1]), 0),
+                "npv_risk_adjusted_rent": round(float(dcf_risk_adj_rent[-1]), 0),
+                "npv_risk_adjusted_advantage_buy": round(float(dcf_risk_adj_buy[-1] - dcf_risk_adj_rent[-1]), 0),
+                "payment_timing": "begin" if is_annuity_due else "end",
             },
             "trajectories": {
                 "month": self.t[sampled_indices].tolist(),
@@ -417,6 +561,8 @@ class QuantitativeSimulationEngine:
                 "monthly_rent_outflow": monthly_rent_outflow[sampled_indices].round(0).tolist(),
                 "dcf_buy": dcf_buy[sampled_indices].round(0).tolist(),
                 "dcf_rent": dcf_rent[sampled_indices].round(0).tolist(),
+                "dcf_risk_adjusted_buy": dcf_risk_adj_buy[sampled_indices].round(0).tolist(),
+                "dcf_risk_adjusted_rent": dcf_risk_adj_rent[sampled_indices].round(0).tolist(),
                 # Új pályák:
                 "ltv": ltv_traj[sampled_indices].round(4).tolist(),
                 "real_buy_net_worth": real_buy_net_worth[sampled_indices].round(0).tolist(),
@@ -467,66 +613,10 @@ class QuantitativeSimulationEngine:
         bekövetkezési valószínűségeit, és az összesített valószínűségi mutatókat,
         feloldva a modell determinisztikus 'fekete doboz' jellegét.
         """
+        from core.defaults import build_dynamic_scenarios
         from utils.formatters import format_huf
 
-        base_params = dict(self.params)
-        base_growth = float(base_params.get("property_growth_rate_annual", 0.055))
-        base_rent_growth = float(base_params.get("rent_growth_rate_annual", 0.045))
-        base_etf = float(base_params.get("opportunity_cost_rate_annual", 0.07))
-        base_maint = float(base_params.get("maintenance_rate_annual", 0.01))
-
-        scenario_defs = [
-            {
-                "id": "base",
-                "name": "Alap forgatókönyv (Base Case)",
-                "probability_pct": 50,
-                "description": "Kiegyensúlyozott piaci konvergencia, mérsékelt gazdasági növekedés és konszolidált infláció.",
-                "badge_class": "bg-primary text-white",
-                "progress_class": "bg-primary",
-                "params": dict(base_params)
-            },
-            {
-                "id": "bull",
-                "name": "Ingatlanpiaci konjunktúra (Bull Case)",
-                "probability_pct": 20,
-                "description": "Erőteljes gazdasági expanzió, dinamikus bérletidíj- és ingatlanár-növekedés.",
-                "badge_class": "bg-success text-white",
-                "progress_class": "bg-success",
-                "params": {
-                    **base_params,
-                    "property_growth_rate_annual": round(min(0.12, max(0.08, base_growth + 0.03)), 4),
-                    "rent_growth_rate_annual": round(min(0.10, max(0.065, base_rent_growth + 0.02)), 4),
-                    "maintenance_rate_annual": round(max(0.007, base_maint * 0.9), 4),
-                }
-            },
-            {
-                "id": "bear",
-                "name": "Pesszimista / Magas kamatkörnyezet (Bear Case)",
-                "probability_pct": 20,
-                "description": "Stagnáló reálbérek, visszafogott lakásdrágulás és magasabb üzemeltetési terhek.",
-                "badge_class": "bg-danger text-white",
-                "progress_class": "bg-danger",
-                "params": {
-                    **base_params,
-                    "property_growth_rate_annual": round(max(0.015, base_growth - 0.03), 4),
-                    "rent_growth_rate_annual": round(max(0.02, base_rent_growth - 0.02), 4),
-                    "maintenance_rate_annual": round(base_maint * 1.3, 4),
-                    "loan_interest_rate_annual": round(float(base_params.get("loan_interest_rate_annual", 0.065)) + 0.02, 4),
-                }
-            },
-            {
-                "id": "market_surge",
-                "name": "Tőkepiaci szárnyalás (Tech/Market Surge)",
-                "probability_pct": 10,
-                "description": "Kiemelkedő globális tőkepiaci hozamok (S&P 500 / MSCI World rally) átlagos lakáspiac mellett.",
-                "badge_class": "bg-warning text-dark",
-                "progress_class": "bg-warning",
-                "params": {
-                    **base_params,
-                    "opportunity_cost_rate_annual": round(max(0.11, base_etf + 0.04), 4),
-                }
-            }
-        ]
+        scenario_defs = build_dynamic_scenarios(self.params)
 
         scenarios_results = []
         buy_win_prob = 0.0

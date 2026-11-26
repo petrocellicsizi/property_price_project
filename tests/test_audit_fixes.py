@@ -202,3 +202,241 @@ def test_fix_green_jtm_ltv_and_historical_positive_bond_irr():
     assert h_res["kpi"]["allampapir_irr_pct"] > 0.0
     assert h_res["kpi"]["sp_irr_pct"] > 0.0
     assert h_res["kpi"]["final_owner_total_wealth"] >= h_res["kpi"]["final_re_value"]
+
+
+def test_should_fix_risk_adjusted_apv_and_payment_timing():
+    """Should-Fix #1: Kockázattal korrigált APV/DCF (eltérő béta: r_f, r_RE, r_eq) és esedékes (hó eleji) fizetés."""
+    params_end = dict(SCENARIOS["base"]["params"])
+    res_end = QuantitativeSimulationEngine(params_end).execute()
+    s_end = res_end["summary"]
+
+    assert "npv_risk_adjusted_buy" in s_end
+    assert "npv_risk_adjusted_rent" in s_end
+    assert "npv_risk_adjusted_advantage_buy" in s_end
+    assert s_end["payment_timing"] == "end"
+    assert s_end["npv_risk_adjusted_advantage_buy"] > 0.0
+
+    # CSOK Plusz (3% < 6% r_f) esetén a kamattámogatás növeli a kockázattal korrigált APV-előnyt a piaci hitelhez képest
+    params_csok = dict(params_end, csok_plusz_principal_huf=30_000_000.0)
+    s_csok = QuantitativeSimulationEngine(params_csok).execute()["summary"]
+    assert s_csok["npv_risk_adjusted_advantage_buy"] > s_end["npv_risk_adjusted_advantage_buy"] + 5_000_000.0
+
+    # Hó eleji (esedékes / annuity-due) befektetési időzítés magasabb portfólió-végértéket eredményez
+    params_begin = dict(params_end, payment_timing="begin")
+    s_begin = QuantitativeSimulationEngine(params_begin).execute()["summary"]
+    assert s_begin["payment_timing"] == "begin"
+    assert s_begin["terminal_rent_net_worth"] > s_end["terminal_rent_net_worth"]
+
+
+def test_should_fix_single_source_of_truth_scenarios():
+    """Should-Fix #2: A SCENARIOS és a compute_scenario_analysis() rátái 100%-ban megegyeznek alapértelmezett bemeneteknél."""
+    from core.defaults import build_dynamic_scenarios
+
+    dyn = {s["id"]: s["params"] for s in build_dynamic_scenarios(SCENARIOS["base"]["params"])}
+    for sid in ("base", "bull", "bear", "market_surge"):
+        for key in (
+            "property_growth_rate_annual",
+            "rent_growth_rate_annual",
+            "opportunity_cost_rate_annual",
+            "loan_interest_rate_annual",
+            "maintenance_rate_annual",
+        ):
+            assert dyn[sid][key] == pytest.approx(SCENARIOS[sid]["params"][key], abs=1e-6)
+
+
+def test_should_fix_crisis_replay_cumulative_utilities_and_owner_savings():
+    """Should-Fix #3: Kumulatív rezsisokk (utility_jump) és szimmetrikus tulajdonosi megtakarítás a válságmodulban."""
+    from core.crisis_replay import run_crisis_replay
+
+    # Magas bérleti díj / alacsony hitelteher mellett a tulajdonos is képez megtakarítási portfóliót
+    res_high_rent = run_crisis_replay(
+        crisis_id="crisis_2022",
+        property_val_0=80_600_000.0,
+        down_payment_ratio=0.80,
+        loan_annual_rate=0.0,
+        loan_term_years=20,
+        initial_rent_monthly=450_000.0,
+        common_cost_monthly=23_400.0,
+        is_loan_fixed=True,
+    )
+    # 0% kamat + 80% önerő + 450e Ft lakbér mellett a tulajdonos vagyona meghaladja a puszta ingatlanértéket a megtakarítások miatt
+    assert res_high_rent["metrics"]["final_buy_wealth"] > 80_600_000.0 * 1.35
+
+
+def test_should_fix_csok_forgiveness_and_rolling_tbsz_cohorts(client):
+    """Should-Fix #4: CSOK Plusz 2. gyermek utáni 10.000.000 Ft tőkeelengedés és gördülő 5 éves TBSZ-évjáratok."""
+    base_payload = {
+        "property": {"size_sqm": 52, "price_total_huf": 80_600_000, "lawyer_fee_huf": 806_000, "furnishing_cost_huf": 5_500_000},
+        "loan": {"loan_amount_huf": 60_450_000, "down_payment_huf": 20_150_000, "interest_rate_annual_pct": 6.5, "loan_term_years": 20, "csok_plusz": True},
+        "rent": {"monthly_rent_huf": 270_000, "monthly_utilities_huf": 23_400},
+        "investment": {"expected_return_annual_pct": 7.0, "simulation_years": 30},
+    }
+    res_no_forgive = client.post("/api/calculate", json=base_payload).get_json()["raw"]["simulation"]
+
+    forgive_payload = {
+        **base_payload,
+        "loan": {**base_payload["loan"], "csok_second_child_forgiveness": True, "csok_forgiveness_month": 36},
+    }
+    res_forgive = client.post("/api/calculate", json=forgive_payload).get_json()["raw"]["simulation"]
+
+    # A 36. hónapban (index 35) a fennálló tartozás 10M Ft-tal alacsonyabb, az összkamat csökken, a vagyoni előny >25M Ft-tal nő
+    assert res_no_forgive["trajectories"]["remaining_loan_balance"][35] - res_forgive["trajectories"]["remaining_loan_balance"][35] > 9_900_000.0
+    assert res_forgive["summary"]["total_interest_paid"] < res_no_forgive["summary"]["total_interest_paid"] - 2_000_000.0
+    assert res_forgive["summary"]["terminal_buy_net_worth"] > res_no_forgive["summary"]["terminal_buy_net_worth"] + 10_000_000.0
+    assert res_forgive["summary"]["wealth_delta_30y"] > res_no_forgive["summary"]["wealth_delta_30y"] + 25_000_000.0
+
+    # Gördülő TBSZ-évjáratok: a 27-30. évben nyitott TBSZ-ek <60 hónaposak a 30. év végén, így kis tőkejövedelem-adó terheli őket
+    # (szemben egy fiktív 0%-os átalányadóval a legutolsó évek befizetésein is)
+    p = dict(SCENARIOS["base"]["params"])
+    res_tbsz = QuantitativeSimulationEngine(p).execute()["summary"]
+    res_etf_tax = QuantitativeSimulationEngine(dict(p, tbsz_enabled=False)).execute()["summary"]
+    assert res_tbsz["terminal_buy_net_worth"] > res_etf_tax["terminal_buy_net_worth"]
+
+
+def test_should_fix_non_collinear_historical_submarkets():
+    """Should-Fix #5: Nem-kollineáris KSH/MNB alpiaci mérföldkövek (2020 Covid belvárosi csökkenés vs. agglomerációs ugrás)."""
+    import json
+    import os
+
+    idx_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "real_estate_index.json")
+    with open(idx_path, "r", encoding="utf-8") as f:
+        idx = json.load(f)
+
+    # 2020-ban az V. és VII. kerület nominálisan csökkent (Airbnb-leállás), míg Budaörs és Dunakeszi >10%-kal nőtt
+    assert idx["V. kerület"]["2020"] < idx["V. kerület"]["2019"]
+    assert idx["VII. kerület"]["2020"] < idx["VII. kerület"]["2019"]
+    assert idx["Budaörs"]["2020"] / idx["Budaörs"]["2019"] > 1.10
+    assert idx["Dunakeszi"]["2020"] / idx["Dunakeszi"]["2019"] > 1.10
+
+    # _interpolate_anchor_series közvetlen tesztelése
+    from utils.fetch_historical_data import _interpolate_anchor_series
+    from utils.config import TestingConfig
+    interp = _interpolate_anchor_series({2000: 100.0, 2002: 121.0})
+    assert interp["2001"] == pytest.approx(110.0, abs=0.01)
+    assert TestingConfig.TESTING is True
+
+
+def test_opponens_mf03_jtm_step_threshold_age_41_and_csok_creditworthiness(client):
+    """MF-03: 800.000 Ft lépcsős JTM küszöb (450.699 Ft törlesztőre 800.000 Ft, nem 901.398 Ft),
+    41. életévét be nem töltött (< 41 év) HFM korlát, és kombinált CSOK Plusz JTM bírálat."""
+    cw = calculate_creditworthiness(
+        net_monthly_income_huf=850_000.0,
+        loan_principal_huf=60_450_000.0,
+        annual_interest_rate_pct=6.5,
+        loan_term_years=20,
+        interest_period_years=10.0,
+        property_price_huf=80_600_000.0,
+        is_green_certified=False,
+    )
+    assert cw["metrics"]["is_jtm_compliant"] is True
+    assert cw["metrics"]["min_required_income_huf"] == 800_000
+
+    # Pontosan 41 éves igénylő már betöltötte a 41. életévét -> 80% HFM
+    cw_41 = calculate_creditworthiness(
+        net_monthly_income_huf=1_500_000.0,
+        loan_principal_huf=85_000_000.0,
+        annual_interest_rate_pct=6.0,
+        property_price_huf=100_000_000.0,
+        is_first_home_buyer=True,
+        applicant_age=41,
+    )
+    assert cw_41["metrics"]["max_allowed_ltv_pct"] == 80.0
+    assert cw_41["metrics"]["is_ltv_compliant"] is False
+
+    cw_40 = calculate_creditworthiness(
+        net_monthly_income_huf=1_500_000.0,
+        loan_principal_huf=85_000_000.0,
+        annual_interest_rate_pct=6.0,
+        property_price_huf=100_000_000.0,
+        is_first_home_buyer=True,
+        applicant_age=40,
+    )
+    assert cw_40["metrics"]["max_allowed_ltv_pct"] == 90.0
+    assert cw_40["metrics"]["is_ltv_compliant"] is True
+
+    # /api/creditworthiness kombinált CSOK Plusz (52 m2 -> 30M @ 3% + 30.45M @ 6.5% -> ~399.809 Ft)
+    rv = client.post(
+        "/api/creditworthiness",
+        json={
+            "net_monthly_income_huf": 850_000,
+            "loan_principal_huf": 60_450_000,
+            "annual_interest_rate_pct": 6.5,
+            "loan_term_years": 20,
+            "property_price_huf": 80_600_000,
+            "property_size_sqm": 52.0,
+            "csok_plusz": True,
+        },
+    )
+    assert rv.status_code == 200
+    assert rv.get_json()["data"]["metrics"]["new_monthly_payment_huf"] == pytest.approx(399_809, abs=5)
+
+
+def test_opponens_mf04_myers_apv_zero_financing_npv_on_market_loan():
+    """MF-04: Myers (1974) szerint támogatásmentes piaci hitelnél a finanszírozási jelenérték 0 Ft."""
+    # Tiszta ingatlan + hitel APV összevetés (mellékportfólió TBSZ-adóhatása nélkül, initial_rent_monthly=0 mellett):
+    p_leveraged = dict(SCENARIOS["base"]["params"], simulation_years=10, initial_rent_monthly=0.0)
+    p_all_cash = dict(SCENARIOS["base"]["params"], simulation_years=10, initial_rent_monthly=0.0, down_payment_ratio=1.0)
+
+    apv_lev = QuantitativeSimulationEngine(p_leveraged).execute()["summary"]["npv_risk_adjusted_buy"]
+    apv_cash = QuantitativeSimulationEngine(p_all_cash).execute()["summary"]["npv_risk_adjusted_buy"]
+    assert apv_lev == pytest.approx(apv_cash, abs=1.0)
+
+
+def test_opponens_mf05_durable_break_even_no_false_fallback():
+    """MF-05: Átmeneti metszéspont utáni visszafordulásnál (30. évben a bérlő nyer) a Break-Even None!"""
+    p = dict(SCENARIOS["base"]["params"], property_growth_rate_annual=0.085, opportunity_cost_rate_annual=0.12)
+    summary = QuantitativeSimulationEngine(p).execute()["summary"]
+    assert summary["first_crossover_year"] is not None
+    assert summary["wealth_delta_30y"] < 0
+    assert summary["break_even_year"] is None
+    assert summary["break_even_month"] is None
+
+
+def test_opponens_mf06_tbsz_gyujtoev_72_months_and_irr_roe():
+    """MF-06: Szja tv. 67/B. § 0. gyűjtőév (72. hónaptól 0% adó) és valódi saját tőke IRR mutató."""
+    p = dict(SCENARIOS["base"]["params"])
+    res = QuantitativeSimulationEngine(p).execute()
+    s = res["summary"]
+    assert s["break_even_month"] == 100
+    assert s["break_even_year"] == 8.33
+    assert "irr_equity_pct" in s
+    assert 8.0 < s["irr_equity_pct"] < 12.0
+
+
+def test_opponens_mf07_historical_irr_and_babavaro_liability():
+    """MF-07: Historikus ingatlan-IRR nem bünteti negatív CF-ként a megtakarított lakbért, Babaváró pedig tőketartozás."""
+    from core.historical_engine import HistoricalEngine
+
+    he = HistoricalEngine()
+    h_res = he.simulate(
+        2014, "Budapest", "VIII. kerület", 80_600_000,
+        down_payment_pct=25.0, current_rent_huf=270_000, current_utilities_huf=23_400,
+        use_historical_rates=True, include_acquisition_costs=True, acquisition_cost_pct=5.0
+    )
+    assert h_res["kpi"]["re_irr_pct"] > h_res["kpi"]["re_cagr_pct"]
+
+    p_bv = dict(
+        SCENARIOS["base"]["params"],
+        down_payment_huf=28_400_000.0,
+        loan_principal_huf=52_200_000.0,
+        babavaro_principal_huf=8_250_000.0,
+        babavaro_monthly_pmt=50_417.0,
+    )
+    res_bv = QuantitativeSimulationEngine(p_bv).execute()
+    # Az 1. hónap végén a fennálló teljes tartozás tartalmazza a ~8.21M Ft Babaváró tőketartozást is (>59M Ft)
+    assert res_bv["trajectories"]["remaining_loan_balance"][0] > 59_000_000.0
+
+
+def test_opponens_sf01_single_source_of_truth_all_params_and_schema():
+    """SF-01: SCENARIOS, build_dynamic_scenarios és SimulationInputSchema 100%-os szinkronja."""
+    from core.defaults import build_dynamic_scenarios
+    from schemas.simulation import SimulationInputSchema
+
+    dyn = {s["id"]: s["params"] for s in build_dynamic_scenarios(SCENARIOS["base"]["params"])}
+    for sid in ("base", "bull", "bear", "market_surge"):
+        assert dyn[sid] == SCENARIOS[sid]["params"]
+
+    s_schema = QuantitativeSimulationEngine(SimulationInputSchema().model_dump()).execute()["summary"]
+    s_base = QuantitativeSimulationEngine(SCENARIOS["base"]["params"]).execute()["summary"]
+    assert s_schema["initial_equity_needed"] == s_base["initial_equity_needed"]
+    assert s_schema["break_even_month"] == s_base["break_even_month"]
