@@ -128,5 +128,77 @@ def test_fix_csok_plusz_and_babavaro_integration(client):
     data = rv.get_json()
 
     # CSOK Plusz miatt az illeték 0 Ft
-    # A Babaváró havi törlesztése (~50.416 Ft) hozzáadódik a havi kiadásokhoz
+    # A Babaváró havi törlesztése (~50.417 Ft) hozzáadódik a havi kiadásokhoz
     assert data["raw"]["simulation"]["summary"]["monthly_loan_pmt"] > 0
+
+
+def test_fix_decimal_parser_and_edge_cases(client):
+    """9. Hiba: 3 tizedesjegyes számok (pl. '6.500', '0.065', '52.125') nem olvadhatnak ezres számmá,
+    és a szélsőértékek (0 év, negatív hozam) nem dobhatnak 500-as szerverhibát."""
+    from utils.formatters import parse_clean_number
+
+    assert parse_clean_number("6.500") == pytest.approx(6.5)
+    assert parse_clean_number("0.065") == pytest.approx(0.065)
+    assert parse_clean_number("52.125") == pytest.approx(52.125)
+    assert parse_clean_number("80.600.000 Ft") == pytest.approx(80_600_000.0)
+    assert parse_clean_number(" 120.000 ") == pytest.approx(120_000.0)
+
+    rv = client.post(
+        "/api/calculate",
+        json={
+            "property": {"size_sqm": "52.000", "price_total_huf": 80_600_000},
+            "loan": {"interest_rate_annual_pct": "6.500", "loan_term_years": 20},
+            "investment": {"simulation_years": 0, "expected_return_annual_pct": -120},
+        },
+    )
+    assert rv.status_code == 200
+
+
+def test_fix_csok_plusz_legal_tranche_and_babavaro_equity(client):
+    """10. Hiba: 52 m²-es lakásra az 518/2023. Korm. rendelet szerint max 30M Ft CSOK Plusz jár (nem 60,45M Ft),
+    és a Babaváró hitel nem növelheti a bérlő t=0 saját tőkéjét."""
+    payload_no_bv = {
+        "property": {"size_sqm": 52, "price_total_huf": 80_600_000, "lawyer_fee_huf": 806_000, "furnishing_cost_huf": 5_500_000},
+        "loan": {"loan_amount_huf": 60_450_000, "down_payment_huf": 20_150_000, "interest_rate_annual_pct": 6.5, "loan_term_years": 20, "csok_plusz": True, "babavaro": False},
+        "rent": {"monthly_rent_huf": 270_000, "monthly_utilities_huf": 23_400},
+        "investment": {"expected_return_annual_pct": 7.0, "simulation_years": 30},
+    }
+    res_csok = client.post("/api/calculate", json=payload_no_bv).get_json()["raw"]["simulation"]["summary"]
+    # Kombinált hitel (30M CSOK Plusz 3% + 30.45M piaci 6.5%): törlesztő > 335.254 Ft, de < 450.699 Ft
+    assert 380_000 < res_csok["monthly_loan_pmt"] < 420_000
+
+    # Babaváró hozzáadásakor (8.25M beszámított önerő) a bérlő t=0 induló saját tőkéje nem nőhet 8.25M Ft-tal!
+    payload_bv = dict(payload_no_bv)
+    payload_bv["loan"] = {
+        "loan_amount_huf": 52_200_000,
+        "down_payment_huf": 28_400_000,  # 20.15M saját készpénz + 8.25M Babaváró HFM önerő
+        "interest_rate_annual_pct": 6.5,
+        "loan_term_years": 20,
+        "csok_plusz": False,
+        "babavaro": True,
+        "babavaro_under_90": True,
+    }
+    res_bv = client.post("/api/calculate", json=payload_bv).get_json()["raw"]["simulation"]["summary"]
+    assert res_bv["initial_equity_needed"] == pytest.approx(29_800_000.0, abs=1.0)
+
+
+def test_fix_green_jtm_ltv_and_historical_positive_bond_irr():
+    """11. Hiba: MNB zöld JTM (60% <800k jövedelemnél is) és HistoricalEngine pozitív állampapír IRR."""
+    from core.historical_engine import HistoricalEngine
+
+    assert calculate_jtm_limit(650_000, 10.0, is_green_certified=True) == 60.0
+    res_older = calculate_creditworthiness(
+        net_monthly_income_huf=1_500_000,
+        loan_principal_huf=85_000_000,
+        annual_interest_rate_pct=6.0,
+        property_price_huf=100_000_000,
+        is_first_home_buyer=True,
+        applicant_age=45,
+    )
+    assert "20%" in res_older["summary_text"]
+
+    he = HistoricalEngine()
+    h_res = he.simulate(2014, "Budapest", "VIII. kerület", 80_600_000, down_payment_pct=25.0, include_acquisition_costs=True)
+    assert h_res["kpi"]["allampapir_irr_pct"] > 0.0
+    assert h_res["kpi"]["sp_irr_pct"] > 0.0
+    assert h_res["kpi"]["final_owner_total_wealth"] >= h_res["kpi"]["final_re_value"]

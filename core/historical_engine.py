@@ -339,8 +339,11 @@ class HistoricalEngine:
                 sp500_shares += (rent_invest_huf / y_usdhuf) / y_sp500
             rent_nw = sp500_shares * y_sp500 * y_usdhuf
             
-            # S&P 500 FX-Hedged (devizafedezett, fix induló USD/HUF árfolyamon) [Idea 4]
-            sp500_shares_hedged += (sp500_shares_hedged * y_sp500 * dividend_yield) / y_sp500
+            # S&P 500 FX-Hedged (devizafedezett, fedezett kamatparitás - CIP HUF-USD carry figyelembevételével)
+            huf_short_rate = fin_year.get('mnb_base_rate', 5.0) / 100.0
+            usd_short_rate = 0.045 if year >= 2022 else (0.015 if year >= 2017 else (0.0025 if year >= 2009 else 0.035))
+            cip_carry = max(-0.05, min(0.12, huf_short_rate - usd_short_rate - 0.004))  # 40 bp fedezési tranzakciós költség
+            sp500_shares_hedged *= (1.0 + dividend_yield + cip_carry)
             if rent_invest_huf > 0:
                 sp500_shares_hedged += (rent_invest_huf / start_usdhuf) / y_sp500
             rent_nw_hedged = sp500_shares_hedged * y_sp500 * start_usdhuf
@@ -376,13 +379,16 @@ class HistoricalEngine:
             dead_money_rent.append(int(cum_dead_rent))
             ltv_values.append(round(min(100.0, max(0.0, ltv)), 1))
             
-            budget_costs = max(buy_costs, rent_costs)
-            cf_re.append(-budget_costs)
-            cf_sp.append(-budget_costs)
-            cf_sp_hedged.append(-budget_costs)
-            cf_bond.append(-budget_costs)
+            # Pénzügyileg egzakt IRR pénzáramlások:
+            # - Tőkepiaci portfólióknál kizárólag a ténylegesen befektetett tőke (-rent_invest_huf), nem a lakbérfogyasztás!
+            # - Ingatlannál a bérléshez viszonyított többlet-tőkebefektetés (-rent_invest_huf, ill. megtakarításkor -buy_savings_huf + végén owner_savings)
+            cf_re.append(-max(0.0, buy_costs - rent_costs) - buy_savings_huf)
+            cf_sp.append(-rent_invest_huf)
+            cf_sp_hedged.append(-rent_invest_huf)
+            cf_bond.append(-rent_invest_huf)
 
         final_re_val = real_estate_net_worth[-1]
+        final_owner_total_val = int(final_re_val + owner_savings_balance)
         final_sp_val = sp500_net_worth[-1]
         final_sp_hedged_val = sp500_hedged_net_worth[-1]
         final_bond_val = allampapir_net_worth[-1]
@@ -402,7 +408,7 @@ class HistoricalEngine:
         active_final_sp = final_sp_hedged_val if fx_hedged else final_sp_val
         
         if len(cf_re) > 1:
-            cf_re[-1] += final_re_val
+            cf_re[-1] += final_owner_total_val
             cf_sp[-1] += final_sp_val
             cf_sp_hedged[-1] += final_sp_hedged_val
             cf_bond[-1] += final_bond_val
@@ -488,6 +494,8 @@ class HistoricalEngine:
                 "sp_hedged_irr_pct": sp_hedged_irr,
                 "allampapir_irr_pct": bond_irr,
                 "final_re_value": final_re_val,
+                "final_owner_total_wealth": final_owner_total_val,
+                "final_owner_savings": int(owner_savings_balance),
                 "final_sp_value": active_final_sp,
                 "final_sp_unhedged_value": final_sp_val,
                 "final_sp_hedged_value": final_sp_hedged_val,
@@ -565,7 +573,7 @@ class HistoricalEngine:
                 continue
                 
             kpi = res["kpi"]
-            re_final = kpi["final_re_value"]
+            re_final = kpi.get("final_owner_total_wealth", kpi["final_re_value"])
             sp_final = kpi["final_sp_value"]
             bond_final = kpi["final_allampapir_value"]
             

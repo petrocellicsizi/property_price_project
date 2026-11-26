@@ -8,12 +8,21 @@ from typing import Dict, Any, List, Optional
 from utils.formatters import format_huf
 
 
-def calculate_jtm_limit(net_income: float, interest_period_years: float, high_income_threshold: float = 800_000.0) -> float:
+def calculate_jtm_limit(
+    net_income: float,
+    interest_period_years: float,
+    high_income_threshold: float = 800_000.0,
+    is_green_certified: bool = False,
+) -> float:
     """
     Meghatározza a jogszabályi maximális JTM plafont (%) az MNB rendelet szerint.
     - 800.000 Ft nettó jövedelemhatár (2026. január 1-től hatályos MNB szabályozás)
     - Kamatperiódus hossza (5 évnél rövidebb, 5-10 év közötti, vagy legalább 10 év / fix)
+    - Zöld minősítésű lakáshitel esetén min. 10 éves fixálás mellett jövedelemtől függetlenül 60%
     """
+    if is_green_certified and interest_period_years >= 10.0:
+        return 60.0
+
     is_high_income = net_income >= high_income_threshold
 
     if interest_period_years >= 10.0:
@@ -75,7 +84,7 @@ def calculate_creditworthiness(
 
     # 4. Kalkulált JTM és jogszabályi plafon
     calculated_jtm_pct = (total_debt_service / income) * 100.0
-    mnb_limit_pct = calculate_jtm_limit(income, int_period)
+    mnb_limit_pct = calculate_jtm_limit(income, int_period, is_green_certified=is_green_certified)
 
     # 5. Maximális megengedett havi törlesztési kapacitás
     max_allowed_debt_service = income * (mnb_limit_pct / 100.0)
@@ -89,9 +98,9 @@ def calculate_creditworthiness(
         max_loan_amount = available_pmt_capacity * total_months
 
     # 7. Szükséges minimális nettó jövedelem az adott hitelhez
-    # Ha 800k alatt van a jövedelem, az 50%/35%/25% szabály érvényes, ha felette, a 60%/40%/30%
-    rate_low = calculate_jtm_limit(700_000.0, int_period) / 100.0
-    rate_high = calculate_jtm_limit(900_000.0, int_period) / 100.0
+    # Ha 800k alatt van a jövedelem, az 50%/35%/25% szabály érvényes (zöld hitelnél 60%), ha felette, a 60%/40%/30%
+    rate_low = calculate_jtm_limit(700_000.0, int_period, is_green_certified=is_green_certified) / 100.0
+    rate_high = calculate_jtm_limit(900_000.0, int_period, is_green_certified=is_green_certified) / 100.0
 
     req_income_at_high = total_debt_service / rate_high
     if req_income_at_high >= 800_000.0:
@@ -100,13 +109,11 @@ def calculate_creditworthiness(
         min_required_income = total_debt_service / rate_low
 
     # 8. Hitelfedezeti arány (HFM / LTV) vizsgálata
-    # MNB 32/2014 rendelet: 10% minimális önerő (90% HFM) csak a legfeljebb 41 éves első lakásvásárlókra vonatkozik
-    max_allowed_ltv = 80.0
-    if is_first_home_buyer:
-        if applicant_age is not None and applicant_age > 41:
-            max_allowed_ltv = 80.0
-        else:
-            max_allowed_ltv = 90.0
+    # MNB 32/2014 rendelet: 90% HFM (10% önerő) a legfeljebb 41 éves első lakásvásárlókra vagy minősített zöld lakáshitelre vonatkozik
+    is_eligible_90_ltv = is_green_certified or (
+        is_first_home_buyer and (applicant_age is None or applicant_age <= 41)
+    )
+    max_allowed_ltv = 90.0 if is_eligible_90_ltv else 80.0
             
     effective_valuation = float(bank_appraised_value_huf) if (bank_appraised_value_huf and bank_appraised_value_huf > 0) else prop_price
     current_ltv_pct = (principal / effective_valuation * 100.0) if effective_valuation > 0 else 0.0
@@ -132,11 +139,12 @@ def calculate_creditworthiness(
         verdict = "ELUTASÍTVA (Nem elegendő önerő / HFM túllépés)"
         verdict_badge = "bg-danger text-white"
         verdict_icon = "bi-x-octagon-fill"
-        min_down_pct = 10.0 if is_first_home_buyer else 20.0
+        min_down_pct = 100.0 - max_allowed_ltv
+        min_required_down_huf = max(0.0, prop_price - effective_valuation * (max_allowed_ltv / 100.0))
         summary_text = (
-            f"A kért hitelösszeg ({format_huf(principal)}) eléri az ingatlan {current_ltv_pct:.1f}%-át, "
+            f"A kért hitelösszeg ({format_huf(principal)}) eléri a fedezeti érték {current_ltv_pct:.1f}%-át, "
             f"amely meghaladja a megengedett maximális {max_allowed_ltv:.0f}%-os HFM korlátot. "
-            f"Legalább {min_down_pct:.0f}% önerő ({format_huf(prop_price * min_down_pct / 100.0)}) igazolása szükséges."
+            f"Legalább {min_down_pct:.0f}% fedezeti önerő ({format_huf(min_required_down_huf)}) igazolása szükséges."
         )
     elif calculated_jtm_pct > (mnb_limit_pct - 7.0):
         status_code = "warning"

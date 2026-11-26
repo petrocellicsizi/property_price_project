@@ -91,11 +91,11 @@ class SimulationInputSchema(BaseModel):
         le=0.30, 
         description="Alternatív tőkepiaci befektetés várható éves hozama (pl. PMÁP, ETF)"
     )
-    discount_rate_annual: float = Field(
-        default=0.060, 
+    discount_rate_annual: Optional[float] = Field(
+        default=None, 
         ge=0.0, 
         le=0.25, 
-        description="DCF diszkontráta a nettó jelenérték számításhoz"
+        description="DCF diszkontráta a nettó jelenérték számításhoz (alapértelmezetten az alternatív tőkeköltség)"
     )
     maintenance_rate_annual: float = Field(
         default=0.010, 

@@ -144,15 +144,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function formatWithDots(val) {
         if (val === null || val === undefined || val === '') return '';
-        const cleanStr = String(val).replace(/\D/g, '');
+        if (typeof val === 'number') {
+            if (!isFinite(val)) return '';
+            const sign = val < 0 ? '-' : '';
+            return sign + Math.round(Math.abs(val)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        }
+        const raw = String(val).trim();
+        const sign = raw.startsWith('-') ? '-' : '';
+        const cleanStr = raw.replace(/\D/g, '');
         if (!cleanStr) return '';
-        return cleanStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return sign + cleanStr.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
     }
 
     function parseCleanNumber(val) {
         if (val === null || val === undefined || val === '') return 0;
-        const cleanStr = String(val).replace(/\D/g, '');
-        return cleanStr ? parseFloat(cleanStr) : 0;
+        if (typeof val === 'number') return isFinite(val) ? val : 0;
+        const raw = String(val).trim();
+        const sign = raw.startsWith('-') ? -1 : 1;
+        const cleanStr = raw.replace(/\D/g, '');
+        return cleanStr ? sign * parseFloat(cleanStr) : 0;
     }
 
     function formatHUF(val) {

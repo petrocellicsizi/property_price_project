@@ -162,25 +162,38 @@ def calculate_metrics():
     
     loan_amount = parse_clean_number(loan.get("loan_amount_huf", default_loan_amount))
     interest_pct = parse_clean_number(loan.get("interest_rate_annual_pct", base_params.get("loan_interest_rate_annual", 0.065) * 100))
-    term_years = int(parse_clean_number(loan.get("loan_term_years", base_params.get("loan_term_years", 20))))
+    term_years = max(1, min(50, int(parse_clean_number(loan.get("loan_term_years", base_params.get("loan_term_years", 20))) or 20)))
+    manual_pmt_raw = loan.get("monthly_payment_huf")
+    manual_pmt = parse_clean_number(manual_pmt_raw) if manual_pmt_raw not in (None, "") else 0.0
 
-    csok_plusz = loan.get("csok_plusz", False)
-    applied_transfer_tax_rate = 0.0 if csok_plusz else base_params.get("transfer_tax_rate", 0.04)
-    # Ha CSOK Plusz aktív, kamattámogatott hitelként a kamatplafon max 3.0%
-    if csok_plusz:
-        interest_pct = min(3.0, interest_pct)
+    csok_plusz = bool(loan.get("csok_plusz", False))
+    is_first_shared_home = bool(loan.get("is_first_shared_home", False))
+    csok_price_limit = 80_000_000.0 if is_first_shared_home else 150_000_000.0
 
-    babavaro = loan.get("babavaro", False)
-    # Babaváró havi törlesztési terhe (11M Ft 20 évre kamatmentesen ~45.833 Ft + állami kezességvállalási díj ~50.416 Ft/hó)
-    babavaro_monthly = 50_416.0 if babavaro else 0.0
+    # 518/2023. (XI. 30.) Korm. rendelet: hasznos alapterület és vételárkorlát szerinti CSOK Plusz plafon
+    csok_cap = 0.0
+    if csok_plusz and price_total <= csok_price_limit:
+        if size >= 60.0:
+            csok_cap = 50_000_000.0
+        elif size >= 50.0:
+            csok_cap = 30_000_000.0
+        elif size >= 40.0:
+            csok_cap = 15_000_000.0
 
-    # Hitel annuitásos törlesztő
-    monthly_installment = calculate_monthly_installment(loan_amount, interest_pct, term_years)
-    if babavaro:
-        monthly_installment += int(round(babavaro_monthly))
+    csok_eligible = csok_plusz and csok_cap > 0.0
+    applied_transfer_tax_rate = 0.0 if csok_eligible else base_params.get("transfer_tax_rate", 0.04)
+    csok_plusz_principal = min(loan_amount, csok_cap) if csok_eligible else 0.0
 
-    # Induló tőkeigény
+    babavaro = bool(loan.get("babavaro", False))
+    babavaro_under_90 = bool(loan.get("babavaro_under_90", True))
+    # Babaváró havi törlesztési terhe (11M Ft 20 évre kamatmentesen ~45.833 Ft + állami kezességvállalási díj ~4.583 Ft/hó = 50.417 Ft/hó)
+    babavaro_monthly = 50_417.0 if babavaro else 0.0
+    babavaro_hfm_equity = (8_250_000.0 if babavaro_under_90 else 11_000_000.0) if babavaro else 0.0
+
+    # Induló tőkeigény (a Babaváró kölcsön nem saját készpénzes vagyon!)
     down_payment = parse_clean_number(loan.get("down_payment_huf", default_down_payment))
+    babavaro_in_down = babavaro_hfm_equity if (babavaro and down_payment >= babavaro_hfm_equity) else 0.0
+    own_cash_down_payment = max(0.0, down_payment - babavaro_in_down)
     
     default_lawyer_fee = price_total * base_params.get("legal_fee_rate", 0.01)
     lawyer_fee = parse_clean_number(prop.get("lawyer_fee_huf", default_lawyer_fee))
@@ -188,7 +201,7 @@ def calculate_metrics():
     furnishing = parse_clean_number(prop.get("furnishing_cost_huf", suggested_furnishing))
 
     total_initial_outlay = calculate_total_initial_outlay(
-        down_payment_huf=down_payment,
+        down_payment_huf=own_cash_down_payment,
         lawyer_fee_huf=lawyer_fee,
         other_fees_huf=other_fees,
         furnishing_cost_huf=furnishing,
@@ -208,16 +221,23 @@ def calculate_metrics():
     # 6. Szimulációs Motor Meghívása
     from core.engine import QuantitativeSimulationEngine
     
-    # Engine paraméterek felépítése - teljes szinkronban a dashboard fejléccel
     effective_price_per_sqm = int(round(price_total / size)) if (size > 0 and price_total > 0) else int(prop.get("price_per_sqm_huf", suggested_price_per_sqm))
-    effective_down_payment_ratio = (down_payment / price_total) if (price_total > 0 and down_payment > 0) else parse_clean_number(loan.get("down_payment_pct", base_params.get("down_payment_ratio", 0.25) * 100)) / 100.0
+    effective_down_payment_ratio = (down_payment / price_total) if price_total > 0 else parse_clean_number(loan.get("down_payment_pct", base_params.get("down_payment_ratio", 0.25) * 100)) / 100.0
+    raw_sim_years = int(parse_clean_number(inv.get("simulation_years", 30)) or 30)
+    safe_sim_years = max(1, min(60, raw_sim_years))
 
     sim_params = {
-        "simulation_years": int(parse_clean_number(inv.get("simulation_years", 30))),
+        "simulation_years": safe_sim_years,
         "loan_term_years": term_years,
-        "property_size_sqm": size,
+        "property_size_sqm": max(1.0, size),
         "price_per_sqm": effective_price_per_sqm,
+        "property_price_huf": price_total,
         "down_payment_ratio": effective_down_payment_ratio,
+        "down_payment_huf": down_payment,
+        "loan_principal_huf": loan_amount,
+        "babavaro_principal_huf": babavaro_in_down,
+        "csok_plusz_principal_huf": csok_plusz_principal,
+        "monthly_payment_override_huf": manual_pmt if manual_pmt > 0 else None,
         "transfer_tax_rate": applied_transfer_tax_rate,
         "legal_fee_rate": (lawyer_fee / price_total) if price_total > 0 else parse_clean_number(prop.get("lawyer_fee_pct", base_params.get("legal_fee_rate", 0.01) * 100)) / 100.0,
         "renovation_cost_initial": furnishing,
@@ -231,11 +251,16 @@ def calculate_metrics():
         "initial_rent_monthly": rent_monthly,
         "opportunity_cost_rate_annual": inv_return_pct / 100.0,
         "tbsz_enabled": inv.get("tbsz_enabled", True),
-        "discount_rate_annual": parse_clean_number(inv.get("discount_rate_annual_pct", inv_return_pct)) / 100.0
     }
+    if "discount_rate_annual_pct" in inv and inv.get("discount_rate_annual_pct") is not None:
+        sim_params["discount_rate_annual"] = parse_clean_number(inv["discount_rate_annual_pct"]) / 100.0
     
     engine = QuantitativeSimulationEngine(sim_params)
     simulation_results = engine.execute()
+
+    monthly_installment = int(round(simulation_results["summary"]["monthly_loan_pmt"]))
+    if babavaro:
+        monthly_installment += int(round(babavaro_monthly))
 
     response_data = {
         "status": "success",

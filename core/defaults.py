@@ -9,7 +9,7 @@ DISTRICT_8_HISTORICAL_DATA = {
     "historical_timeframe": "2014-2024",
     "historical_sqm_price_2014": 420_000,       # HUF / m2
     "historical_sqm_price_2024": 1_550_000,     # HUF / m2
-    "cagr_property_price_historical": 0.138,     # 13.8% p.a.
+    "cagr_property_price_historical": 0.1395,    # 13.95% p.a. ((1550000/420000)**(1/10) - 1)
     "historical_rent_sqm_2014": 1_900,          # HUF / m2 / hó
     "historical_rent_sqm_2024": 5_200,          # HUF / m2 / hó
     "cagr_rent_historical": 0.106,              # 10.6% p.a.
