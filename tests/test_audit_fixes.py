@@ -183,11 +183,11 @@ def test_fix_csok_plusz_legal_tranche_and_babavaro_equity(client):
 
 
 def test_fix_green_jtm_ltv_and_historical_positive_bond_irr():
-    """11. Hiba: MNB zöld JTM (60% <800k jövedelemnél is) és HistoricalEngine pozitív állampapír IRR."""
+    """11. Hiba: MNB zöld JTM (60% <800k jövedelemnél is), életkorfüggetlen első lakásvásárlói 90% HFM és HistoricalEngine pozitív állampapír IRR."""
     from core.historical_engine import HistoricalEngine
 
     assert calculate_jtm_limit(650_000, 10.0, is_green_certified=True) == 60.0
-    res_older = calculate_creditworthiness(
+    res_older_first = calculate_creditworthiness(
         net_monthly_income_huf=1_500_000,
         loan_principal_huf=85_000_000,
         annual_interest_rate_pct=6.0,
@@ -195,7 +195,19 @@ def test_fix_green_jtm_ltv_and_historical_positive_bond_irr():
         is_first_home_buyer=True,
         applicant_age=45,
     )
-    assert "20%" in res_older["summary_text"]
+    assert res_older_first["metrics"]["max_allowed_ltv_pct"] == 90.0
+    assert res_older_first["metrics"]["is_ltv_compliant"] is True
+
+    res_non_first = calculate_creditworthiness(
+        net_monthly_income_huf=1_500_000,
+        loan_principal_huf=85_000_000,
+        annual_interest_rate_pct=6.0,
+        property_price_huf=100_000_000,
+        is_first_home_buyer=False,
+        applicant_age=45,
+    )
+    assert "20%" in res_non_first["summary_text"]
+    assert any("életkortól függetlenül" in r for r in res_non_first["recommendations"])
 
     he = HistoricalEngine()
     h_res = he.simulate(2014, "Budapest", "VIII. kerület", 80_600_000, down_payment_pct=25.0, include_acquisition_costs=True)
@@ -331,7 +343,7 @@ def test_opponens_mf03_jtm_step_threshold_age_41_and_csok_creditworthiness(clien
     assert cw["metrics"]["is_jtm_compliant"] is True
     assert cw["metrics"]["min_required_income_huf"] == 800_000
 
-    # Pontosan 41 éves igénylő már betöltötte a 41. életévét -> 80% HFM
+    # 28/2025. (IX. 1.) MNB rendelet: az első lakásvásárlói 90% HFM életkortól függetlenül érvényes
     cw_41 = calculate_creditworthiness(
         net_monthly_income_huf=1_500_000.0,
         loan_principal_huf=85_000_000.0,
@@ -340,8 +352,8 @@ def test_opponens_mf03_jtm_step_threshold_age_41_and_csok_creditworthiness(clien
         is_first_home_buyer=True,
         applicant_age=41,
     )
-    assert cw_41["metrics"]["max_allowed_ltv_pct"] == 80.0
-    assert cw_41["metrics"]["is_ltv_compliant"] is False
+    assert cw_41["metrics"]["max_allowed_ltv_pct"] == 90.0
+    assert cw_41["metrics"]["is_ltv_compliant"] is True
 
     cw_40 = calculate_creditworthiness(
         net_monthly_income_huf=1_500_000.0,
@@ -393,14 +405,77 @@ def test_opponens_mf05_durable_break_even_no_false_fallback():
 
 
 def test_opponens_mf06_tbsz_gyujtoev_72_months_and_irr_roe():
-    """MF-06: Szja tv. 67/B. § 0. gyűjtőév (72. hónaptól 0% adó) és valódi saját tőke IRR mutató."""
+    """MF-06: Szja tv. 67/B. § 0. gyűjtőév (72. hónaptól 0% adó), bérleti kaució és valódi saját tőke IRR mutató."""
+    p_no_dep = dict(SCENARIOS["base"]["params"], security_deposit_months=0.0)
+    s_no_dep = QuantitativeSimulationEngine(p_no_dep).execute()["summary"]
+    assert s_no_dep["break_even_month"] == 100
+    assert s_no_dep["break_even_year"] == 8.33
+
     p = dict(SCENARIOS["base"]["params"])
     res = QuantitativeSimulationEngine(p).execute()
     s = res["summary"]
-    assert s["break_even_month"] == 100
-    assert s["break_even_year"] == 8.33
+    assert s["security_deposit_months"] == 2.0
+    assert s["security_deposit_huf"] == 540_000.0
+    assert s["initial_rent_invested_huf"] == 29_260_000.0
+    assert s["break_even_month"] <= 100
     assert "irr_equity_pct" in s
-    assert 8.0 < s["irr_equity_pct"] < 12.0
+    assert 7.5 < s["irr_equity_pct"] < 12.0
+
+
+def test_opponens_round2_security_deposit_everywhere_and_apv_hierarchy(client):
+    """Bérleti kaució (forgótőke-lekötés) egzakt invariánsai minden motorban (30y DCF, Historikus, Rolling, Crisis) + APV r_RE > r_d^eff."""
+    from core.historical_engine import HistoricalEngine
+    from core.crisis_replay import run_crisis_replay
+    from schemas.simulation import SimulationInputSchema
+
+    # 1. APV vállalati pénzügyi hierarchia: r_RE (7.0%) > effektív jelzálogkamat ((1 + 0.065/12)^12 - 1 = 6.697%)
+    schema_defaults = SimulationInputSchema()
+    eff_debt_rate = (1.0 + 0.065 / 12.0) ** 12 - 1.0
+    assert schema_defaults.real_estate_discount_rate_annual == pytest.approx(0.070)
+    assert schema_defaults.real_estate_discount_rate_annual > eff_debt_rate
+
+    # 2. 30 éves előretekintő motor: 540.000 Ft kamatmentes kaució egzakt elmaradt kamatos kamata = 540.000 * (1.07^30 - 1)
+    p0 = dict(SCENARIOS["base"]["params"], security_deposit_months=0.0)
+    p2 = dict(SCENARIOS["base"]["params"], security_deposit_months=2.0)
+    s0 = QuantitativeSimulationEngine(p0).execute()["summary"]
+    s2 = QuantitativeSimulationEngine(p2).execute()["summary"]
+
+    expected_opp_loss_30y = 540_000.0 * ((1.07 ** 30) - 1.0)
+    assert (s0["terminal_rent_net_worth"] - s2["terminal_rent_net_worth"]) == pytest.approx(expected_opp_loss_30y, abs=2.0)
+    assert s2["npv_rent"] < s0["npv_rent"]
+    assert s2["npv_risk_adjusted_rent"] < s0["npv_risk_adjusted_rent"]
+
+    # 3. Historikus motor és Rolling Windows: kaució csökkenti a befektethető kezdőtőkét és a portfólió-végértéket
+    he = HistoricalEngine()
+    h0 = he.simulate(2014, "Budapest", "VIII. kerület", 80_600_000, down_payment_pct=25.0, current_rent_huf=270_000, security_deposit_months=0.0)
+    h2 = he.simulate(2014, "Budapest", "VIII. kerület", 80_600_000, down_payment_pct=25.0, current_rent_huf=270_000, security_deposit_months=2.0)
+    assert h2["security_deposit_huf"] > 0
+    assert h2["initial_invested_capital_huf"] == pytest.approx(h2["initial_capital_huf"] - h2["security_deposit_huf"], abs=2)
+    assert h2["kpi"]["final_sp_unhedged_value"] < h0["kpi"]["final_sp_unhedged_value"]
+    assert h2["kpi"]["final_allampapir_value"] < h0["kpi"]["final_allampapir_value"]
+
+    rw0 = he.calculate_rolling_windows("Budapest", "VIII. kerület", 80_600_000, holding_years=10, current_rent_huf=270_000, security_deposit_months=0.0)
+    rw2 = he.calculate_rolling_windows("Budapest", "VIII. kerület", 80_600_000, holding_years=10, current_rent_huf=270_000, security_deposit_months=2.0)
+    assert rw2["windows"][0]["bond_final"] < rw0["windows"][0]["bond_final"]
+    assert rw2["windows"][-1]["sp_final"] < rw0["windows"][-1]["sp_final"]
+
+    # 4. Crisis Replay motor és API végpontok
+    cr0 = run_crisis_replay("crisis_2022", 80_600_000, 0.25, 0.065, 20, 270_000, 23_400, 5_500_000, True, security_deposit_months=0.0)
+    cr2 = run_crisis_replay("crisis_2022", 80_600_000, 0.25, 0.065, 20, 270_000, 23_400, 5_500_000, True, security_deposit_months=2.0)
+    assert cr2["metrics"]["security_deposit_huf"] == 540_000.0
+    assert cr2["metrics"]["final_rent_wealth"] < cr0["metrics"]["final_rent_wealth"]
+
+    rv_calc = client.post("/api/calculate", json={"rent": {"monthly_rent_huf": 270_000, "security_deposit_months": 3}})
+    assert rv_calc.status_code == 200
+    assert rv_calc.get_json()["raw"]["security_deposit_huf"] == 810_000
+
+    rv_hist = client.post("/api/historical_simulation", json={"start_year": 2014, "city": "Budapest", "district": "VIII. kerület", "current_property_value_huf": 80_600_000, "security_deposit_months": 2})
+    assert rv_hist.status_code == 200
+    assert rv_hist.get_json()["data"]["security_deposit_huf"] > 0
+
+    rv_cr = client.post("/api/crisis_replay", json={"crisis_id": "crisis_2008", "initial_rent_monthly": 270_000, "security_deposit_months": 2})
+    assert rv_cr.status_code == 200
+    assert rv_cr.get_json()["data"]["metrics"]["security_deposit_huf"] == 540_000.0
 
 
 def test_opponens_mf07_historical_irr_and_babavaro_liability():

@@ -218,9 +218,16 @@ def calculate_metrics():
     inv_return_pct = parse_clean_number(inv.get("expected_return_annual_pct", base_params.get("opportunity_cost_rate_annual", 0.07) * 100))
     monthly_return_rate = calculate_monthly_return_rate(inv_return_pct)
 
-    # Bérlői havi összes kiadás
+    # Bérlői havi összes kiadás és bérleti kaució (t=0 forgótőke-lekötés)
     rent_monthly = parse_clean_number(rent.get("monthly_rent_huf", suggested_rent))
     rent_utilities = parse_clean_number(rent.get("monthly_utilities_huf", suggested_utilities))
+    deposit_months_raw = rent.get("security_deposit_months")
+    deposit_months = (
+        max(0.0, min(12.0, parse_clean_number(deposit_months_raw)))
+        if deposit_months_raw not in (None, "")
+        else float(base_params.get("security_deposit_months", 2.0))
+    )
+    security_deposit_huf = int(round(deposit_months * rent_monthly))
     total_rent_outlay = int(round(rent_monthly + rent_utilities))
 
     # 6. Szimulációs Motor Meghívása
@@ -256,6 +263,7 @@ def calculate_metrics():
         "common_cost_monthly": rent_utilities,
         "rent_growth_rate_annual": parse_clean_number(inv.get("rent_inflation_pct", base_params.get("rent_growth_rate_annual", 0.045) * 100)) / 100.0,
         "initial_rent_monthly": rent_monthly,
+        "security_deposit_months": deposit_months,
         "opportunity_cost_rate_annual": inv_return_pct / 100.0,
         "tbsz_enabled": inv.get("tbsz_enabled", True),
         "payment_timing": inv.get("payment_timing", "end"),
@@ -285,6 +293,8 @@ def calculate_metrics():
             "estimated_monthly_payment_huf": monthly_installment,
             "total_initial_outlay_huf": total_initial_outlay,
             "total_rent_outlay_huf": total_rent_outlay,
+            "security_deposit_months": deposit_months,
+            "security_deposit_huf": security_deposit_huf,
             "monthly_return_rate_pct": monthly_return_rate,
             "adjustments_info": adjustments_info,
             "simulation": simulation_results,
@@ -300,6 +310,7 @@ def calculate_metrics():
             "estimated_monthly_payment": f"{format_huf(monthly_installment)}/hó",
             "total_initial_outlay": format_huf(total_initial_outlay),
             "total_rent_outlay": f"{format_huf(total_rent_outlay)}/hó",
+            "security_deposit": format_huf(security_deposit_huf),
             "monthly_return_rate": f"{monthly_return_rate:.2f}% / hó",
         }
     }
@@ -329,6 +340,7 @@ def historical_simulation():
     include_acquisition_costs = payload.get("include_acquisition_costs", False)
     acquisition_cost_pct = float(payload.get("acquisition_cost_pct", 5.0))
     fx_hedged = payload.get("fx_hedged", False)
+    security_deposit_months = float(payload.get("security_deposit_months", 2.0))
     end_year = payload.get("end_year", None)
     if end_year is not None:
         end_year = int(end_year)
@@ -343,7 +355,8 @@ def historical_simulation():
         include_acquisition_costs=include_acquisition_costs,
         acquisition_cost_pct=acquisition_cost_pct,
         fx_hedged=fx_hedged,
-        end_year=end_year
+        end_year=end_year,
+        security_deposit_months=security_deposit_months
     )
     
     if "error" in result:
@@ -375,6 +388,7 @@ def historical_rolling_windows():
     include_acquisition_costs = payload.get("include_acquisition_costs", False)
     acquisition_cost_pct = float(payload.get("acquisition_cost_pct", 5.0))
     fx_hedged = payload.get("fx_hedged", False)
+    security_deposit_months = float(payload.get("security_deposit_months", 2.0))
     
     from core.historical_engine import HistoricalEngine
     engine = HistoricalEngine()
@@ -392,7 +406,8 @@ def historical_rolling_windows():
         use_historical_rates=use_historical_rates,
         include_acquisition_costs=include_acquisition_costs,
         acquisition_cost_pct=acquisition_cost_pct,
-        fx_hedged=fx_hedged
+        fx_hedged=fx_hedged,
+        security_deposit_months=security_deposit_months
     )
     
     return jsonify({"status": "success", "data": result}), 200
@@ -501,6 +516,7 @@ def crisis_replay_endpoint():
     common_cost = float(payload.get("common_cost_monthly", 25_000.0))
     renovation = float(payload.get("renovation_initial", 2_500_000.0))
     is_fixed = bool(payload.get("is_loan_fixed", True))
+    security_deposit_months = float(payload.get("security_deposit_months", 2.0))
 
     result = run_crisis_replay(
         crisis_id=crisis_id,
@@ -511,7 +527,8 @@ def crisis_replay_endpoint():
         initial_rent_monthly=initial_rent,
         common_cost_monthly=common_cost,
         renovation_initial=renovation,
-        is_loan_fixed=is_fixed
+        is_loan_fixed=is_fixed,
+        security_deposit_months=security_deposit_months
     )
 
     return jsonify({"status": "success", "data": result}), 200

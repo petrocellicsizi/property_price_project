@@ -153,7 +153,7 @@ def test_crisis_replay_api_endpoint(client):
 
 
 def test_zero_fixation_and_first_buyer_age():
-    """0 év kamatfixálás (változó) és 41 év feletti első vásárló MNB korlátainak ellenőrzése."""
+    """0 év kamatfixálás (változó) és a 28/2025. (IX. 1.) MNB rendelet szerinti életkorfüggetlen első lakásvásárlói 90% HFM ellenőrzése."""
     res_var = calculate_creditworthiness(
         net_monthly_income_huf=700_000,
         loan_principal_huf=40_000_000,
@@ -164,7 +164,8 @@ def test_zero_fixation_and_first_buyer_age():
     )
     assert res_var["metrics"]["mnb_limit_pct"] == 25.0
 
-    res_older = calculate_creditworthiness(
+    # Első lakásvásárló 42 évesen is jogosult a 90% HFM-re (10% önerőre) a 2025. szept. 2-től hatályos MNB rendelet szerint
+    res_older_first = calculate_creditworthiness(
         net_monthly_income_huf=1_500_000,
         loan_principal_huf=85_000_000,
         annual_interest_rate_pct=6.0,
@@ -173,5 +174,19 @@ def test_zero_fixation_and_first_buyer_age():
         is_first_home_buyer=True,
         applicant_age=42
     )
-    assert res_older["status_code"] == "rejected_ltv"
-    assert res_older["metrics"]["is_ltv_compliant"] is False
+    assert res_older_first["status_code"] in ["approved", "warning"]
+    assert res_older_first["metrics"]["max_allowed_ltv_pct"] == 90.0
+    assert res_older_first["metrics"]["is_ltv_compliant"] is True
+
+    # Nem első lakásvásárló esetén továbbra is 80% HFM a plafon
+    res_older_repeat = calculate_creditworthiness(
+        net_monthly_income_huf=1_500_000,
+        loan_principal_huf=85_000_000,
+        annual_interest_rate_pct=6.0,
+        loan_term_years=20,
+        property_price_huf=100_000_000,
+        is_first_home_buyer=False,
+        applicant_age=42
+    )
+    assert res_older_repeat["status_code"] == "rejected_ltv"
+    assert res_older_repeat["metrics"]["is_ltv_compliant"] is False

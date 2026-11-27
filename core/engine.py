@@ -261,12 +261,19 @@ class QuantitativeSimulationEngine:
         else:
             raw_rent_init = self.params.get("initial_rent_monthly", 270_000.0)
         rent_initial_monthly = max(0.0, float(raw_rent_init))
+        security_deposit_months = max(0.0, min(24.0, float(self.params.get("security_deposit_months", 2.0))))
+        security_deposit_huf = security_deposit_months * rent_initial_monthly
         rent_traj = rent_initial_monthly * (1.0 + g_rent_m)**self.t
         
         # A bérlő havi kiadása: Bérleti díj + Rezsi (ugyanaz a rezsi, mint a tulajdonosnál)
         monthly_rent_outflow = rent_traj + common_cost_traj
         
-        # Bérlő kezdeti vagyona = a vásárláshoz szükséges teljes saját készpénz és induló díjak
+        # Szimmetrikus t=0 kezdőtőke (Common Budget): a bérlő D_kaució összeget kamatmentes óvadékként (0% nominális hozammal)
+        # leköt a bérbeadónál, így kizárólag a fennmaradó (initial_budget_0 - D_kaució) összeget fekteti be a 0. TBSZ-kohorszba!
+        initial_budget_0 = max(initial_equity_needed, security_deposit_huf)
+        rent_init_invested = initial_budget_0 - security_deposit_huf
+        buy_init_invested = initial_budget_0 - initial_equity_needed
+
         r_opp_annual = max(-0.95, min(1.50, float(self.params.get("opportunity_cost_rate_annual", 0.07))))
         is_tbsz = bool(self.params.get("tbsz_enabled", True))
         payment_timing = str(self.params.get("payment_timing", "end")).lower()
@@ -297,7 +304,7 @@ class QuantitativeSimulationEngine:
             - (btl_vacancy_rate * common_cost_traj)
         )
         
-        rent_portfolio = np.zeros(self.total_months)
+        rent_tbsz_portfolio = np.zeros(self.total_months)
         buy_portfolio = np.zeros(self.total_months)
         btl_portfolio = np.zeros(self.total_months)
         
@@ -307,10 +314,12 @@ class QuantitativeSimulationEngine:
         rent_c_inv = np.zeros(n_cohorts)
         buy_c_gross = np.zeros(n_cohorts)
         buy_c_inv = np.zeros(n_cohorts)
-        rent_c_gross[0] = initial_equity_needed
-        rent_c_inv[0] = initial_equity_needed
-        btl_wealth = 0.0
-        btl_inv_cum = 0.0
+        rent_c_gross[0] = rent_init_invested
+        rent_c_inv[0] = rent_init_invested
+        buy_c_gross[0] = buy_init_invested
+        buy_c_inv[0] = buy_init_invested
+        btl_wealth = buy_init_invested
+        btl_inv_cum = buy_init_invested
 
         if not is_tbsz:
             headline_tax_rate = 0.15
@@ -349,14 +358,14 @@ class QuantitativeSimulationEngine:
                 lekotesi_months = (m + 1) - (cohort_indices[:s] + 1) * 12
                 c_tax_rates = np.where(lekotesi_months >= 60, 0.0, np.where(lekotesi_months >= 36, 0.18, 0.28))
                 rent_gains = np.maximum(0.0, rent_c_gross[:s] - rent_c_inv[:s])
-                rent_portfolio[m] = float(np.sum(rent_c_gross[:s] - rent_gains * c_tax_rates))
+                rent_tbsz_portfolio[m] = float(np.sum(rent_c_gross[:s] - rent_gains * c_tax_rates))
 
                 buy_gains = np.maximum(0.0, buy_c_gross[:s] - buy_c_inv[:s])
                 buy_portfolio[m] = float(np.sum(buy_c_gross[:s] - buy_gains * c_tax_rates))
             else:
                 rent_tot_g = float(np.sum(rent_c_gross[:s]))
                 rent_tot_i = float(np.sum(rent_c_inv[:s]))
-                rent_portfolio[m] = rent_tot_g - max(0.0, rent_tot_g - rent_tot_i) * 0.15
+                rent_tbsz_portfolio[m] = rent_tot_g - max(0.0, rent_tot_g - rent_tot_i) * 0.15
 
                 buy_tot_g = float(np.sum(buy_c_gross[:s]))
                 buy_tot_i = float(np.sum(buy_c_inv[:s]))
@@ -372,6 +381,9 @@ class QuantitativeSimulationEngine:
                 btl_portfolio[m] = btl_wealth - max(0.0, btl_wealth - max(0.0, btl_inv_cum)) * 0.15
             else:
                 btl_portfolio[m] = btl_wealth
+
+        # A bérlő likvidálható nettó vagyona a tőkepiaci TBSZ-portfólió és a kiköltözéskor névértéken visszajáró kaució összege
+        rent_portfolio = rent_tbsz_portfolio + security_deposit_huf
 
         # Ingatlan tőkeértéke (eladási költséggel és hitellel csökkentve)
         property_equity = buy_net_worth
@@ -416,17 +428,18 @@ class QuantitativeSimulationEngine:
         # Egységes diszkontrátájú DCF-pályák
         total_outflow_buy = monthly_buy_outflow + buy_investment_monthly
         total_outflow_rent = monthly_rent_outflow + rent_investment_monthly
-        dcf_buy = np.cumsum(-total_outflow_buy * df_flow) - initial_equity_needed + (buy_net_worth * df_term)
-        dcf_rent = np.cumsum(-total_outflow_rent * df_flow) - initial_equity_needed + (rent_portfolio * df_term)
+        dcf_buy = np.cumsum(-total_outflow_buy * df_flow) - initial_budget_0 + (buy_net_worth * df_term)
+        dcf_rent = np.cumsum(-total_outflow_rent * df_flow) - initial_budget_0 + (rent_portfolio * df_term)
 
         # Kockázattal korrigált jelenérték (Adjusted Present Value - APV, Myers 1974):
         # - Szerződéses hitel-adósságszolgálat diszkontálása a piaci jelzáloghitel-kamattal (r_d):
         #   piaci hitelnél a finanszírozási NPV = 0 Ft, míg a 3%-os CSOK Plusz kamatszubvenció jelenértéke egzaktul elkülönül
-        # - Ingatlanüzemeltetési/lakbér-pénzáramlások és ingatlan-maradványérték diszkontálása tőkeáttétel nélküli ingatlanhozammal (r_RE)
+        # - Ingatlanüzemeltetési/lakbér-pénzáramlások, bérleti kaució és ingatlan-maradványérték diszkontálása
+        #   tőkeáttétel nélküli ingatlanhozammal (r_RE = 7,0% > r_d^eff = 6,70%)
         # - Tőkepiaci részvényportfólió pénzáramlásainak diszkontálása részvénypiaci elvárt hozammal (r_eq)
         default_mkt_debt = loan_annual_rate if loan_annual_rate > 0.03 else 0.065
         mkt_debt_annual = max(0.0, min(1.50, float(self.params.get("market_debt_discount_rate_annual", default_mkt_debt))))
-        re_disc_annual = max(-0.95, min(1.50, float(self.params.get("real_estate_discount_rate_annual", 0.065))))
+        re_disc_annual = max(-0.95, min(1.50, float(self.params.get("real_estate_discount_rate_annual", 0.070))))
         r_debt_m = mkt_debt_annual / 12.0
         r_re_m = (1.0 + re_disc_annual)**(1.0 / 12.0) - 1.0
         r_eq_m = (1.0 + max(-0.95, min(1.50, r_opp_annual)))**(1.0 / 12.0) - 1.0
@@ -440,7 +453,7 @@ class QuantitativeSimulationEngine:
 
         net_prop_terminal = property_value_traj * (1.0 - sale_fee_rate)
         dcf_risk_adj_buy = (
-            -initial_equity_needed
+            -initial_budget_0
             + np.cumsum(-monthly_buy_pmt * df_debt_flow)
             - (loan_balance * df_debt_term)
             + np.cumsum(-(maintenance_traj + common_cost_traj) * df_re_flow)
@@ -449,10 +462,11 @@ class QuantitativeSimulationEngine:
             + (buy_portfolio * df_eq_term)
         )
         dcf_risk_adj_rent = (
-            np.cumsum(-monthly_rent_outflow * df_re_flow)
-            - initial_equity_needed
+            -initial_budget_0
+            + np.cumsum(-monthly_rent_outflow * df_re_flow)
+            + (security_deposit_huf * df_re_term)
             + np.cumsum(-rent_investment_monthly * df_eq_flow)
-            + (rent_portfolio * df_eq_term)
+            + (rent_tbsz_portfolio * df_eq_term)
         )
 
         # Összegző metrikák
@@ -466,16 +480,16 @@ class QuantitativeSimulationEngine:
         
         # Vagyontöbbszöröző ráta az induló saját tőkére vetítve ((W_T / E_0)^(1/N) - 1)
         cagr_equity = 0.0
-        if initial_equity_needed > 0:
+        if initial_budget_0 > 0:
             if buy_net_worth[-1] <= 0:
                 cagr_equity = -1.0
             else:
-                cagr_equity = (buy_net_worth[-1] / initial_equity_needed) ** (1.0 / self.sim_years) - 1.0
+                cagr_equity = (buy_net_worth[-1] / initial_budget_0) ** (1.0 / self.sim_years) - 1.0
 
         # Valódi tőkeáttételes saját tőke belső megtérülési ráta (IRR / ROE):
-        # figyelembe veszi a t=0 induló tőkét (-E_0) ÉS a bérlés feletti havi többlet-tőkebefizetéseket (-rent_investment_monthly)
+        # figyelembe veszi a t=0 induló tőkét (-E_0), az elkerült bérleti kiadást és a havi többlet-tőkebefizetéseket (-rent_investment_monthly)
         irr_equity = 0.0
-        if initial_equity_needed > 0 and buy_net_worth[-1] > 0:
+        if initial_budget_0 > 0 and buy_net_worth[-1] > 0:
             low_r, high_r = -0.05, 0.15
             exponents = self.t
             excess_buy_cf = -rent_investment_monthly
@@ -483,7 +497,7 @@ class QuantitativeSimulationEngine:
             for _ in range(60):
                 mid_r = 0.5 * (low_r + high_r)
                 disc_vec = (1.0 + mid_r) ** (-exponents)
-                npv_val = -initial_equity_needed + float(np.sum(excess_buy_cf * disc_vec)) + term_val * float(disc_vec[-1])
+                npv_val = -initial_budget_0 + float(np.sum(excess_buy_cf * disc_vec)) + term_val * float(disc_vec[-1])
                 if npv_val > 0:
                     low_r = mid_r
                 else:
@@ -520,6 +534,9 @@ class QuantitativeSimulationEngine:
                 "durable_break_even_year": durable_year,
                 "break_even_status": "Elérve" if bep_year is not None else "Nem térül meg a vizsgált időtávon",
                 "initial_equity_needed": round(float(initial_equity_needed), 0),
+                "security_deposit_months": round(float(security_deposit_months), 2),
+                "security_deposit_huf": round(float(security_deposit_huf), 0),
+                "initial_rent_invested_huf": round(float(rent_init_invested), 0),
                 "property_initial_value": round(float(property_val_0), 0),
                 "loan_principal_initial": round(float(loan_principal_0), 0),
                 "monthly_loan_pmt": round(float(pmt_monthly), 0),
@@ -661,9 +678,9 @@ class QuantitativeSimulationEngine:
 
             init_prop_val = sum_data["property_initial_value"]
             init_loan_val = sum_data["loan_principal_initial"]
-            init_eq_val = sum_data["initial_equity_needed"]
+            init_eq_val = max(sum_data["initial_equity_needed"], sum_data.get("security_deposit_huf", 0.0))
             sale_fee_s = float(s["params"].get("sale_transaction_fee_rate", 0.015))
-            buy_0 = (init_prop_val * (1.0 - sale_fee_s)) - init_loan_val
+            buy_0 = (init_prop_val * (1.0 - sale_fee_s)) - init_loan_val + max(0.0, init_eq_val - sum_data["initial_equity_needed"])
             rent_0 = init_eq_val
             delta_0 = buy_0 - rent_0
 

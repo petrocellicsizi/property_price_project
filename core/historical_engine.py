@@ -163,7 +163,8 @@ class HistoricalEngine:
                  include_acquisition_costs: bool = False,
                  acquisition_cost_pct: float = 5.0,
                  fx_hedged: bool = False,
-                 end_year: Optional[int] = None) -> Dict[str, Any]:
+                 end_year: Optional[int] = None,
+                 security_deposit_months: float = 2.0) -> Dict[str, Any]:
         
         max_available_year = max([int(y) for y in self.financial_data.keys()]) if self.financial_data else 2024
         if end_year is None or end_year > max_available_year:
@@ -212,25 +213,34 @@ class HistoricalEngine:
         else:
             monthly_mortgage = loan_amount_huf / n_payments if n_payments > 0 else 0.0
             
-        # 3. Portfóliók indulása (t = 0 / start_year)
+        # 3. Portfóliók indulása (t = 0 / start_year) és bérleti kaució (forgótőke-lekötés)
         start_fin = self.financial_data[start_year_str]
         start_usdhuf = start_fin['usdhuf']
         start_sp500 = start_fin['sp500']
-        
-        # A bérlő a megspórolt teljes tőkét (önrész + illeték) befekteti
-        sp500_shares = (base_capital / start_usdhuf) / start_sp500
-        sp500_shares_hedged = (base_capital / start_usdhuf) / start_sp500
-        allampapir_balance = base_capital
-        bux_balance = base_capital
         
         rent_index = self.macro_data.get('rent_index', {})
         cpi_index = self.macro_data.get('cpi_index', {})
         latest_cpi_idx = cpi_index.get(latest_year_str, 1.0)
         start_cpi_idx = cpi_index.get(start_year_str, latest_cpi_idx)
         start_rent_idx = rent_index.get(start_year_str, 1.0)
+
+        start_pure_rent_monthly = max(0.0, float(current_rent_huf)) * start_rent_idx
+        safe_deposit_months = max(0.0, float(security_deposit_months if security_deposit_months is not None else 2.0))
+        security_deposit_huf = safe_deposit_months * start_pure_rent_monthly
+
+        # Szimmetrikus t=0 tőkeram: a bérlő a kauciót kamatmentesen leköti a bérbeadónál,
+        # és kizárólag a fennmaradó (initial_budget_0 - security_deposit_huf) tőkét fekteti be!
+        initial_budget_0 = max(base_capital, security_deposit_huf)
+        investable_capital = initial_budget_0 - security_deposit_huf
+        owner_init_extra = initial_budget_0 - base_capital
+
+        sp500_shares = (investable_capital / start_usdhuf) / start_sp500
+        sp500_shares_hedged = (investable_capital / start_usdhuf) / start_sp500
+        allampapir_balance = investable_capital
+        bux_balance = investable_capital
         
         initial_monthly_buy = monthly_mortgage + (initial_property_price * 0.01 / 12.0) + (current_utilities_huf * (start_cpi_idx / latest_cpi_idx))
-        initial_monthly_rent = (current_rent_huf * start_rent_idx) + (current_utilities_huf * (start_cpi_idx / latest_cpi_idx))
+        initial_monthly_rent = start_pure_rent_monthly + (current_utilities_huf * (start_cpi_idx / latest_cpi_idx))
         initial_ltv = (loan_amount_huf / initial_property_price * 100.0) if initial_property_price > 0 else 0.0
 
         # Adattömbök inicializálása
@@ -239,11 +249,11 @@ class HistoricalEngine:
         real_estate_net_worth = [int(down_payment_huf)]
         property_market_values = [int(initial_property_price)]
         loan_balances = [int(loan_amount_huf)]
-        sp500_net_worth = [int(base_capital)]
-        sp500_hedged_net_worth = [int(base_capital)]
-        allampapir_net_worth = [int(base_capital)]
-        bux_net_worth = [int(base_capital)]
-        owner_savings_values = [0]
+        sp500_net_worth = [int(round(initial_budget_0))]
+        sp500_hedged_net_worth = [int(round(initial_budget_0))]
+        allampapir_net_worth = [int(round(initial_budget_0))]
+        bux_net_worth = [int(round(initial_budget_0))]
+        owner_savings_values = [int(round(owner_init_extra))]
         
         buy_cashflows = [int(initial_monthly_buy)]
         rent_cashflows = [int(initial_monthly_rent)]
@@ -251,16 +261,16 @@ class HistoricalEngine:
         dead_money_rent = [0]
         ltv_values = [round(min(100.0, max(0.0, initial_ltv)), 1)]
         
-        cf_re = [-base_capital]
-        cf_sp = [-base_capital]
-        cf_bond = [-base_capital]
-        cf_sp_hedged = [-base_capital]
+        cf_re = [-initial_budget_0]
+        cf_sp = [-initial_budget_0]
+        cf_bond = [-initial_budget_0]
+        cf_sp_hedged = [-initial_budget_0]
 
         current_loan_balance = loan_amount_huf
         cum_dead_buy = float(upfront_fees_huf)
         cum_dead_rent = 0.0
-        total_invested_sp500_huf = base_capital
-        owner_savings_balance = 0.0
+        total_invested_sp500_huf = investable_capital
+        owner_savings_balance = owner_init_extra
         total_rent_paid = 0.0
         total_interest_paid = 0.0
         total_maintenance_paid = 0.0
@@ -331,32 +341,34 @@ class HistoricalEngine:
             cum_dead_buy += (interest_paid + annual_maintenance)
             cum_dead_rent += annual_rent
             
-            # S&P 500 Unhedged (természetes devizás)
+            # S&P 500 Unhedged (természetes devizás) + kamatmentes bérleti kaució
             dividend_yield = 0.015
             dividend_value_usd = sp500_shares * y_sp500 * dividend_yield
             sp500_shares += (dividend_value_usd / y_sp500)
             if rent_invest_huf > 0:
                 sp500_shares += (rent_invest_huf / y_usdhuf) / y_sp500
-            rent_nw = sp500_shares * y_sp500 * y_usdhuf
+            rent_nw = (sp500_shares * y_sp500 * y_usdhuf) + security_deposit_huf
             
-            # S&P 500 FX-Hedged (devizafedezett, fedezett kamatparitás - CIP HUF-USD carry figyelembevételével)
+            # S&P 500 FX-Hedged (devizafedezett, fedezett kamatparitás - CIP HUF-USD carry figyelembevételével) + kaució
             huf_short_rate = fin_year.get('mnb_base_rate', 5.0) / 100.0
             usd_short_rate = 0.045 if year >= 2022 else (0.015 if year >= 2017 else (0.0025 if year >= 2009 else 0.035))
             cip_carry = max(-0.05, min(0.12, huf_short_rate - usd_short_rate - 0.004))  # 40 bp fedezési tranzakciós költség
             sp500_shares_hedged *= (1.0 + dividend_yield + cip_carry)
             if rent_invest_huf > 0:
                 sp500_shares_hedged += (rent_invest_huf / start_usdhuf) / y_sp500
-            rent_nw_hedged = sp500_shares_hedged * y_sp500 * start_usdhuf
+            rent_nw_hedged = (sp500_shares_hedged * y_sp500 * start_usdhuf) + security_deposit_huf
             
-            # Magyar Állampapír (PMÁP / DKJ)
+            # Magyar Állampapír (PMÁP / DKJ) + kamatmentes bérleti kaució
             bond_yield = fin_year.get('allampapir_yield', 5.0) / 100.0
             allampapir_balance = (allampapir_balance * (1.0 + bond_yield)) + rent_invest_huf
+            bond_nw = allampapir_balance + security_deposit_huf
             
-            # BUX Index
+            # BUX Index + kamatmentes bérleti kaució
             prev_bux = self.financial_data.get(prev_y_str, {}).get('bux', 10000.0)
             curr_bux = fin_year.get('bux', prev_bux)
             bux_growth = (curr_bux / prev_bux) if prev_bux > 0 else 1.0
             bux_balance = (bux_balance * bux_growth) + rent_invest_huf
+            bux_nw = bux_balance + security_deposit_huf
 
             # Vevő megtakarítása (amikor a vásárlás olcsóbb, mint a bérlés)
             owner_savings_balance = (owner_savings_balance * (1.0 + bond_yield)) + buy_savings_huf
@@ -370,8 +382,8 @@ class HistoricalEngine:
             loan_balances.append(int(max(0, current_loan_balance)))
             sp500_net_worth.append(int(rent_nw))
             sp500_hedged_net_worth.append(int(rent_nw_hedged))
-            allampapir_net_worth.append(int(allampapir_balance))
-            bux_net_worth.append(int(bux_balance))
+            allampapir_net_worth.append(int(bond_nw))
+            bux_net_worth.append(int(bux_nw))
             
             buy_cashflows.append(int(buy_costs / 12))
             rent_cashflows.append(int(rent_costs / 12))
@@ -394,17 +406,17 @@ class HistoricalEngine:
         final_bond_val = allampapir_net_worth[-1]
         final_bux_val = bux_net_worth[-1]
         
-        # Adózás (ha TBSZ nincs bekapcsolva - Szja tv. 67/A. § ETÜ 15% SZJA a tőzsdei indexeken):
+        # Adózás (ha TBSZ nincs bekapcsolva - Szja tv. 67/A. § ETÜ 15% SZJA a tőzsdei indexeken; a visszajáró kaució tőke, nem hozam!):
         if not tbsz_enabled:
-            sp500_profit = max(0, final_sp_val - total_invested_sp500_huf)
+            sp500_profit = max(0.0, (final_sp_val - security_deposit_huf) - total_invested_sp500_huf)
             final_sp_val -= int(sp500_profit * 0.15)
             sp500_net_worth[-1] = int(final_sp_val)
 
-            sp500_h_profit = max(0, final_sp_hedged_val - total_invested_sp500_huf)
+            sp500_h_profit = max(0.0, (final_sp_hedged_val - security_deposit_huf) - total_invested_sp500_huf)
             final_sp_hedged_val -= int(sp500_h_profit * 0.15)
             sp500_hedged_net_worth[-1] = int(final_sp_hedged_val)
 
-            bux_profit = max(0, final_bux_val - total_invested_sp500_huf)
+            bux_profit = max(0.0, (final_bux_val - security_deposit_huf) - total_invested_sp500_huf)
             final_bux_val -= int(bux_profit * 0.15)
             bux_net_worth[-1] = int(final_bux_val)
         
@@ -425,15 +437,15 @@ class HistoricalEngine:
         
         years_diff = end_year - start_year
         
-        re_total_growth_pct = ((final_re_val / base_capital) - 1) * 100 if base_capital > 0 else 0
-        sp_total_growth_pct = ((final_sp_val / base_capital) - 1) * 100 if base_capital > 0 else 0
-        sp_hedged_total_growth_pct = ((final_sp_hedged_val / base_capital) - 1) * 100 if base_capital > 0 else 0
-        bond_total_growth_pct = ((final_bond_val / base_capital) - 1) * 100 if base_capital > 0 else 0
+        re_total_growth_pct = ((final_re_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
+        sp_total_growth_pct = ((final_sp_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
+        sp_hedged_total_growth_pct = ((final_sp_hedged_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
+        bond_total_growth_pct = ((final_bond_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
         
-        re_cagr = ((final_re_val / base_capital) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_re_val > 0 and base_capital > 0 else 0
-        sp_cagr = ((final_sp_val / base_capital) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_val > 0 and base_capital > 0 else 0
-        sp_hedged_cagr = ((final_sp_hedged_val / base_capital) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_hedged_val > 0 and base_capital > 0 else 0
-        bond_cagr = ((final_bond_val / base_capital) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_bond_val > 0 and base_capital > 0 else 0
+        re_cagr = ((final_re_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_re_val > 0 and initial_budget_0 > 0 else 0
+        sp_cagr = ((final_sp_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_val > 0 and initial_budget_0 > 0 else 0
+        sp_hedged_cagr = ((final_sp_hedged_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_hedged_val > 0 and initial_budget_0 > 0 else 0
+        bond_cagr = ((final_bond_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_bond_val > 0 and initial_budget_0 > 0 else 0
         
         # Tiszta index növekedések
         prop_growth_unleveraged = ((end_index / start_index) - 1) * 100 if start_index > 0 else 0
@@ -461,7 +473,10 @@ class HistoricalEngine:
         return {
             "start_year": start_year,
             "end_year": end_year,
-            "initial_capital_huf": int(base_capital),
+            "initial_capital_huf": int(round(initial_budget_0)),
+            "initial_invested_capital_huf": int(round(investable_capital)),
+            "security_deposit_huf": int(round(security_deposit_huf)),
+            "security_deposit_months": round(safe_deposit_months, 2),
             "down_payment_huf": int(down_payment_huf),
             "upfront_fees_huf": int(upfront_fees_huf),
             "include_acquisition_costs": include_acquisition_costs,
@@ -531,7 +546,8 @@ class HistoricalEngine:
                                   use_historical_rates: bool = False,
                                   include_acquisition_costs: bool = False,
                                   acquisition_cost_pct: float = 5.0,
-                                  fx_hedged: bool = False) -> Dict[str, Any]:
+                                  fx_hedged: bool = False,
+                                  security_deposit_months: float = 2.0) -> Dict[str, Any]:
         """
         Historikus Ciklus- és Időtáv-elemzés (Idea 3):
         Végigfuttatja az összes lehetséges holding_years hosszúságú befektetési periódust
@@ -571,7 +587,8 @@ class HistoricalEngine:
                 include_acquisition_costs=include_acquisition_costs,
                 acquisition_cost_pct=acquisition_cost_pct,
                 fx_hedged=fx_hedged,
-                end_year=e_year
+                end_year=e_year,
+                security_deposit_months=security_deposit_months
             )
             
             if "error" in res:

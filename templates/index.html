@@ -506,6 +506,22 @@
                                     </small>
                                 </div>
 
+                                <div class="mb-3">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="form-label small fw-semibold text-muted mb-0" for="rent_deposit_months">Bérleti kaució (lekötött óvadék)</label>
+                                        <span class="badge bg-secondary-subtle text-dark" id="badgeDepositHuf" style="font-size: 0.72rem;">
+                                            Kaució (t=0): 540.000 Ft
+                                        </span>
+                                    </div>
+                                    <div class="input-group input-group-sm">
+                                        <input type="number" class="form-control" id="rent_deposit_months" min="0" max="6" step="1" value="2">
+                                        <span class="input-group-text">havi bérleti díj</span>
+                                    </div>
+                                    <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">
+                                        Kamatmentes forgótőke-lekötés a bérbeadónál (kiköltözéskor névértéken visszajár).
+                                    </small>
+                                </div>
+
                                 <div class="p-2 bg-light rounded small d-flex justify-content-between align-items-center">
                                     <span class="text-muted">Összes havi bérlői kiadás:</span>
                                     <strong class="text-dark fs-6" id="lblTotalRentOutlay">280.000 Ft/hó</strong>
@@ -1347,7 +1363,7 @@
                             <div>
                                 <h5 class="fw-bold mb-0 text-dark">🛡️ MNB Hitelképesség & JTM (Jövedelemarányos Törlesztőrészlet) Dashboard</h5>
                                 <small class="text-muted">
-                                    32/2014. (IX. 10.) MNB rendelet és a 2024. január 1-től hatályos 10%-os első lakásvásárlói önerő szabályozás alapján
+                                    32/2014. (IX. 10.) MNB rendelet (800.000 Ft-os JTM sávhatár és 10%-os első lakásvásárlói önerő szabályozás alapján)
                                 </small>
                             </div>
                         </div>
@@ -1382,7 +1398,7 @@
                                 </div>
                                 <input type="range" class="form-range" id="rngJtmNetIncome" min="300000" max="3000000" step="25000" value="850000">
                                 <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">
-                                    <i class="bi bi-info-circle me-1"></i>600.000 Ft felett az MNB magasabb (60% / 40% / 30%) JTM plafont engedélyez.
+                                    <i class="bi bi-info-circle me-1"></i>800.000 Ft-tól az MNB magasabb (60% / 40% / 30%) JTM plafont engedélyez.
                                 </small>
                             </div>
 
@@ -1462,7 +1478,7 @@
                                 <div class="form-check form-switch mb-2">
                                     <input class="form-check-input" type="checkbox" id="jtm_chk_first_buyer">
                                     <label class="form-check-label small fw-bold text-dark" for="jtm_chk_first_buyer">
-                                        <i class="bi bi-star-fill text-warning me-1"></i>35 év alatti első lakásvásárló (10% önerő / 90% HFM)
+                                        <i class="bi bi-star-fill text-warning me-1"></i>Első lakásvásárló (életkortól függetlenül 10% önerő / 90% HFM)
                                     </label>
                                 </div>
                                 <div class="form-check form-switch mb-0">

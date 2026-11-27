@@ -54,6 +54,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const rentUtilitiesHuf = document.getElementById('rent_utilities_huf');
     const badgeSuggestedUtilities = document.getElementById('badgeSuggestedUtilities');
     const btnResetUtilities = document.getElementById('btnResetUtilities');
+    const rentDepositMonths = document.getElementById('rent_deposit_months');
+    const badgeDepositHuf = document.getElementById('badgeDepositHuf');
     const lblTotalRentOutlay = document.getElementById('lblTotalRentOutlay');
 
     // Befektetés és Makro mezők
@@ -284,6 +286,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (lblTotalRentOutlay) {
                 lblTotalRentOutlay.textContent = fmt.total_rent_outlay;
             }
+            if (badgeDepositHuf && fmt.security_deposit) {
+                badgeDepositHuf.textContent = `Kaució (t=0): ${fmt.security_deposit}`;
+            }
             if (lblMonthlyReturnRate) {
                 lblMonthlyReturnRate.textContent = fmt.monthly_return_rate;
             }
@@ -374,6 +379,11 @@ document.addEventListener('DOMContentLoaded', () => {
         userCustomUtilities = true;
         triggerPythonCalculations();
     });
+    if (rentDepositMonths) {
+        rentDepositMonths.addEventListener('input', () => {
+            triggerPythonCalculations();
+        });
+    }
 
     // Reset javaslat gombok (visszaállítja a Python algoritmus ajánlását)
     if (btnResetPrice) {
@@ -791,6 +801,7 @@ document.addEventListener('DOMContentLoaded', () => {
             rent: {
                 monthly_rent_huf: parseCleanNumber(rentMonthlyHuf.value),
                 monthly_utilities_huf: parseCleanNumber(rentUtilitiesHuf.value),
+                security_deposit_months: rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0,
                 other_info: rentOtherInfo ? rentOtherInfo.value.trim() : ""
             },
             investment: {
@@ -1866,6 +1877,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.rent.monthly_utilities_huf !== undefined) {
                 rentUtilitiesHuf.value = formatWithDots(data.rent.monthly_utilities_huf);
             }
+            if (data.rent.security_deposit_months !== undefined && rentDepositMonths) {
+                rentDepositMonths.value = data.rent.security_deposit_months;
+            }
             if (rentOtherInfo) {
                 rentOtherInfo.value = data.rent.other_info || "";
             }
@@ -2710,6 +2724,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const loanTermYears = parseInt(document.getElementById('loan_term_years').value) || 20;
         const currentRent = parseCleanNumber(document.getElementById('rent_monthly_huf').value) || 200000;
         const currentUtils = parseCleanNumber(document.getElementById('rent_utilities_huf').value) || 30000;
+        const depositMonths = rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0;
         const tbszEnabled = document.getElementById('chk_tbsz_enabled') ? document.getElementById('chk_tbsz_enabled').checked : true;
         const useHistRates = chkHistUseRates ? chkHistUseRates.checked : false;
         const includeAcqCosts = chkHistAcquisitionCosts ? chkHistAcquisitionCosts.checked : false;
@@ -2729,6 +2744,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     loan_term_years: loanTermYears,
                     current_rent_huf: currentRent,
                     current_utilities_huf: currentUtils,
+                    security_deposit_months: depositMonths,
                     tbsz_enabled: tbszEnabled,
                     use_historical_rates: useHistRates,
                     include_acquisition_costs: includeAcqCosts,
@@ -3046,6 +3062,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const loanTermYears = parseInt(document.getElementById('loan_term_years').value) || 20;
         const currentRent = parseCleanNumber(document.getElementById('rent_monthly_huf').value) || 200000;
         const currentUtils = parseCleanNumber(document.getElementById('rent_utilities_huf').value) || 30000;
+        const depositMonths = rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0;
         const tbszEnabled = document.getElementById('chk_tbsz_enabled') ? document.getElementById('chk_tbsz_enabled').checked : true;
         const useHistRates = chkHistUseRates ? chkHistUseRates.checked : false;
         const includeAcqCosts = chkHistAcquisitionCosts ? chkHistAcquisitionCosts.checked : false;
@@ -3070,6 +3087,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     loan_term_years: loanTermYears,
                     current_rent_huf: currentRent,
                     current_utilities_huf: currentUtils,
+                    security_deposit_months: depositMonths,
                     tbsz_enabled: tbszEnabled,
                     use_historical_rates: useHistRates,
                     include_acquisition_costs: includeAcqCosts,
@@ -3219,6 +3237,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const loanTermVal = parseInt(loanTermYears ? loanTermYears.value : 20) || 20;
         const rentVal = parseCleanNumber(rentMonthlyHuf ? rentMonthlyHuf.value : 270000);
         const utilsVal = parseCleanNumber(rentUtilitiesHuf ? rentUtilitiesHuf.value : 34000);
+        const depositMonths = rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0;
         const furnishVal = parseCleanNumber(propFurnishingHuf ? propFurnishingHuf.value : 2800000);
         const isFixed = chkCrisisLoanFixed ? chkCrisisLoanFixed.checked : true;
 
@@ -3230,6 +3249,7 @@ document.addEventListener('DOMContentLoaded', () => {
             loan_term_years: loanTermVal,
             initial_rent_monthly: rentVal,
             common_cost_monthly: utilsVal,
+            security_deposit_months: depositMonths,
             renovation_initial: furnishVal,
             is_loan_fixed: isFixed
         };

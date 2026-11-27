@@ -89,7 +89,8 @@ def run_crisis_replay(
     initial_rent_monthly: float,
     common_cost_monthly: float = 25_000.0,
     renovation_initial: float = 2_500_000.0,
-    is_loan_fixed: bool = True
+    is_loan_fixed: bool = True,
+    security_deposit_months: float = 2.0
 ) -> Dict[str, Any]:
     """
     Végrehajtja a kiválasztott történelmi válság stressztesztet a felhasználó konkrét ingatlan és bérleti paramétereire.
@@ -107,6 +108,12 @@ def run_crisis_replay(
     upfront_fees = (prop_price * 0.05) + float(renovation_initial or 0.0)
     initial_equity = down_payment + upfront_fees
 
+    # Bérleti kaució (kamatmentes forgótőke-lekötés t=0-ban, amely kiköltözéskor névértéken jár vissza)
+    rent_init = max(0.0, float(initial_rent_monthly or 0.0))
+    safe_deposit_months = max(0.0, float(security_deposit_months if security_deposit_months is not None else 2.0))
+    security_deposit_huf = safe_deposit_months * rent_init
+    initial_budget_0 = max(initial_equity, security_deposit_huf)
+
     # Hitel annuitás számítás
     term_months = int(loan_term_years or 20) * 12
     base_rate_m = (float(loan_annual_rate or 0.065)) / 12.0
@@ -116,13 +123,15 @@ def run_crisis_replay(
         base_pmt = loan_0 / term_months if term_months > 0 else 0.0
 
     # Idősorok inicializálása (konzisztensen 1.5% eladási tranzakciós költséggel t=0-kor is)
-    init_net_buy = (prop_price * 0.985) - loan_0
+    cur_buy_savings = initial_budget_0 - initial_equity
+    cur_baseline_buy_savings = initial_budget_0 - initial_equity
+    init_net_buy = (prop_price * 0.985) - loan_0 + cur_buy_savings
     timeline = [0]
     crisis_buy_wealth = [round(init_net_buy, 0)]
-    crisis_rent_wealth = [round(initial_equity, 0)]
+    crisis_rent_wealth = [round(initial_budget_0, 0)]
 
     baseline_buy_wealth = [round(init_net_buy, 0)]
-    baseline_rent_wealth = [round(initial_equity, 0)]
+    baseline_rent_wealth = [round(initial_budget_0, 0)]
 
     # Változók nyomon követése
     current_prop_val = prop_price
@@ -130,19 +139,19 @@ def run_crisis_replay(
     current_loan_bal = loan_0
     current_baseline_loan_bal = loan_0
     
-    current_rent_val = initial_rent_monthly
-    current_baseline_rent_val = initial_rent_monthly
+    current_rent_val = rent_init
+    current_baseline_rent_val = rent_init
 
-    cur_rent_wealth = initial_equity
-    cur_baseline_rent_wealth = initial_equity
-    cur_buy_savings = 0.0
-    cur_baseline_buy_savings = 0.0
+    cur_rent_portfolio = initial_budget_0 - security_deposit_huf
+    cur_baseline_rent_portfolio = initial_budget_0 - security_deposit_huf
+    cur_rent_wealth = initial_budget_0
+    cur_baseline_rent_wealth = initial_budget_0
 
     cum_cpi = 1.0
     cum_util_factor = 1.0
     cum_baseline_cpi = 1.0
     max_buy_wealth = init_net_buy
-    max_rent_wealth = initial_equity
+    max_rent_wealth = initial_budget_0
     max_buy_drawdown_pct = 0.0
     max_rent_drawdown_pct = 0.0
 
@@ -227,11 +236,13 @@ def run_crisis_replay(
 
         cashflow_shock_diff_sum += (buy_outflow - baseline_buy_outflow)
 
-        # Bérlő és tulajdonos többletmegtakarításának hozama a válságban vs alappályán (alapon 7.0% benchmark)
-        cur_rent_wealth = (cur_rent_wealth * (1.0 + market_ret)) + renter_diff_savings
+        # Bérlő és tulajdonos többletmegtakarításának hozama a válságban vs alappályán (a kaució 0% nominális kamatozású!)
+        cur_rent_portfolio = (cur_rent_portfolio * (1.0 + market_ret)) + renter_diff_savings
+        cur_rent_wealth = cur_rent_portfolio + security_deposit_huf
         cur_buy_savings = (cur_buy_savings * (1.0 + market_ret)) + owner_diff_savings
 
-        cur_baseline_rent_wealth = (cur_baseline_rent_wealth * 1.07) + base_renter_savings
+        cur_baseline_rent_portfolio = (cur_baseline_rent_portfolio * 1.07) + base_renter_savings
+        cur_baseline_rent_wealth = cur_baseline_rent_portfolio + security_deposit_huf
         cur_baseline_buy_savings = (cur_baseline_buy_savings * 1.07) + base_owner_savings
 
         # Saját lakás nettó vagyona (ingatlan 1.5% eladási díjjal csökkentve - hitel + felhalmozott megtakarítás)
@@ -286,6 +297,8 @@ def run_crisis_replay(
         "economic_takeaway": crisis["economic_takeaway"],
         "is_loan_fixed": is_loan_fixed,
         "metrics": {
+            "security_deposit_months": round(safe_deposit_months, 2),
+            "security_deposit_huf": round(security_deposit_huf, 0),
             "final_buy_wealth": round(final_buy_wealth, 0),
             "formatted_final_buy_wealth": format_huf(final_buy_wealth),
             "final_rent_wealth": round(final_rent_wealth, 0),

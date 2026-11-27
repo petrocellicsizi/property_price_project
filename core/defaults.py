@@ -36,6 +36,7 @@ SCENARIOS = {
             "property_growth_rate_annual": 0.055,
             "initial_rent_monthly": 270_000.0,
             "rent_growth_rate_annual": 0.045,
+            "security_deposit_months": 2.0,
             "opportunity_cost_rate_annual": 0.070,
             "maintenance_rate_annual": 0.010,
             "common_cost_monthly": 23_400.0
@@ -57,6 +58,7 @@ SCENARIOS = {
             "property_growth_rate_annual": 0.020,
             "initial_rent_monthly": 270_000.0,
             "rent_growth_rate_annual": 0.025,
+            "security_deposit_months": 2.0,
             "opportunity_cost_rate_annual": 0.085,
             "maintenance_rate_annual": 0.015,
             "common_cost_monthly": 23_400.0
@@ -78,6 +80,7 @@ SCENARIOS = {
             "property_growth_rate_annual": 0.090,
             "initial_rent_monthly": 270_000.0,
             "rent_growth_rate_annual": 0.070,
+            "security_deposit_months": 2.0,
             "opportunity_cost_rate_annual": 0.060,
             "maintenance_rate_annual": 0.008,
             "common_cost_monthly": 23_400.0
@@ -99,6 +102,7 @@ SCENARIOS = {
             "property_growth_rate_annual": 0.050,
             "initial_rent_monthly": 270_000.0,
             "rent_growth_rate_annual": 0.045,
+            "security_deposit_months": 2.0,
             "opportunity_cost_rate_annual": 0.120,
             "maintenance_rate_annual": 0.010,
             "common_cost_monthly": 23_400.0
@@ -114,6 +118,7 @@ def build_dynamic_scenarios(base_params: dict) -> list:
     és alapértelmezett bemeneteknél pontosan reprodukálja a SCENARIOS paramétereit.
     """
     b = dict(base_params)
+    b.setdefault("security_deposit_months", 2.0)
     base_growth = float(b.get("property_growth_rate_annual", 0.055))
     base_rent_growth = float(b.get("rent_growth_rate_annual", 0.045))
     base_etf = float(b.get("opportunity_cost_rate_annual", 0.070))

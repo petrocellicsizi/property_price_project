@@ -5,8 +5,8 @@
 
   [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
   [![Flask](https://img.shields.io/badge/flask-3.1.3-%23000.svg?style=flat&logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
-  [![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen.svg)](https://pytest-cov.readthedocs.io/)
-  [![Tests](https://img.shields.io/badge/tests-75%20passed-success.svg)](https://docs.pytest.org/)
+  [![Coverage](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](https://pytest-cov.readthedocs.io/)
+  [![Tests](https://img.shields.io/badge/tests-91%20passed-success.svg)](https://docs.pytest.org/)
   [![Bootstrap](https://img.shields.io/badge/bootstrap-5.3-%238511FA.svg?style=flat&logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
   [![Google Gemini AI](https://img.shields.io/badge/Google_Gemini-3.5__Flash__Lite_%26_3.8__Flash-orange.svg)](https://ai.google.dev/)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -74,13 +74,13 @@ flowchart LR
 
 ### 5. 🛡️ MNB Hitelképesség & Történelmi Válság Stresszteszt
 * **MNB JTM (Jövedelemarányos Törlesztőrészlet) Szabályozás:**
-  * A **32/2014. (IX. 10.) MNB rendelet** szerinti sávos vizsgálat: `600.000 Ft` nettó jövedelmi határ.
-  * Kamatperiódus szerinti JTM limitek: 25%–30% (változó / 5 év alatti), 35%–40% (5–10 év közötti), 50%–60% (legalább 10 évig fix vagy végig fix).
+  * A **32/2014. (IX. 10.) MNB rendelet** szerinti sávos vizsgálat: `800.000 Ft` nettó jövedelmi határ.
+  * Kamatperiódus szerinti JTM limitek: 25%–30% (változó / 5 év alatti), 35%–40% (5–10 év közötti), 50%–60% (legalább 10 évig fix vagy végig fix, illetve minősített zöld hitelnél jövedelemtől függetlenül 60%).
   * Folyószámla- és hitelkártyakeretek jogszabályi 5%-os havi adósságszolgálati terhének automatikus kalkulációja.
 * **Adósságfék & HFM (Hitelfedezeti Mutató / LTV):**
   * Általános 80%-os LTV plafon (20% minimális önerő).
-  * 2024. január 1-től hatályos **10%-os első lakásvásárlói önerő szabály** (90% LTV).
-  * Zöld Hitel kedvezmény (AA+ energetikai tanúsítvány esetén -0,5% kamatkedvezmény).
+  * A **28/2025. (IX. 1.) MNB rendelettel** módosított szabályozás szerint életkortól függetlenül **10%-os első lakásvásárlói önerő szabály** (90% LTV), valamint minősített zöld lakáshiteleknél 90% LTV.
+  * Zöld Hitel kedvezmény (AA+ energetikai tanúsítvány esetén ~0,5% kamatkedvezmény).
 * **Történelmi Válság Stresszteszt Motor (Crisis Replay Engine):**
   * **2008 Lehman-krízis & Ingatlanpiaci Összeomlás (10 év):** Likviditási sokk, kezdeti -38%-os tőkepiaci és -15%-os kumulált lakásáresés, kamatugrás változó hiteleknél.
   * **2020 Covid-19 Karantén & Albérletpiaci Sokk (5 év):** Az Airbnb leállása és digitális oktatás miatti azonnali -18%-os bérletidíj-zuhanás, bérlői megtakarítási ugrás, gyors V-alakú részvénypiaci felpattanás.
@@ -95,10 +95,10 @@ A havi törlesztés képlete $P_0$ hitelösszeg, $r_m = \frac{r_{éves}}{12}$ ha
 
 $$PMT = P_0 \cdot \frac{r_m (1 + r_m)^n}{(1 + r_m)^n - 1}$$
 
-### 2. Bérlői Tőkepiaci Portfólió Felhalmozás (TBSZ mellett)
-A bérlő induló vagyona a vásárláshoz szükséges teljes tőkeszükséglet:
+### 2. Bérlői Tőkepiaci Portfólió Felhalmozás (TBSZ és Bérleti Kaució mellett)
+A vásárláshoz szükséges teljes saját tőkeszükségletből ($E_0$) a bérlő $D_{\text{kaució}}$ (alapesetben 2 havi bérleti díj) összeget kamatmentes forgótőkeként leköt a bérbeadónál, a fennmaradó részt pedig a 0. TBSZ-kohorszban fekteti be:
 
-$$W_0 = \text{Önerő} + \text{Illeték} + \text{Ügyvéd} + \text{Berendezés/Felújítás}$$
+$$W_{\text{portfólió},0} = E_0 - D_{\text{kaució}}, \qquad W_{\text{bérlő},m} = W_{\text{portfólió},m} + D_{\text{kaució}}$$
 
 A havi egyenleg alakulása az alternatív hozamráta ($r_{opp, m}$) és a havi többletmegtakarítás ($S_m$) mellett:
 
@@ -193,9 +193,9 @@ calc_flask/
 
 ---
 
-## 🧪 Tesztelés és Minőségbiztosítás (87% Test Coverage)
+## 🧪 Tesztelés és Minőségbiztosítás (90% Test Coverage)
 
-A projekt átfogó, 68 tesztes automatizált tesztcsomaggal rendelkezik, amely az összes pénzügyi formulát, válságszimulációt, hitelképességi határértéket, REST API végpontot és AI hibakezelési forgatókönyvet vizsgálja.
+A projekt átfogó, 91 tesztes automatizált tesztcsomaggal rendelkezik, amely az összes pénzügyi formulát, bérleti kauciós (forgótőke) invariánst, válságszimulációt, hitelképességi határértéket, REST API végpontot és AI hibakezelési forgatókönyvet vizsgálja.
 
 ### Tesztek futtatása:
 ```bash
@@ -209,19 +209,19 @@ pytest -v --cov=core --cov=utils --cov=api --cov=app
 ### Lefedettségi Riport (Coverage Breakdown):
 | Modul | Sorok száma | Kihagyott | Lefedettség |
 | :--- | :---: | :---: | :---: |
-| `core/defaults.py` | 2 | 0 | **100%** |
-| `core/engine.py` | 210 | 6 | **97%** |
-| `core/historical_engine.py` | 327 | 17 | **95%** |
-| `core/crisis_replay.py` | 106 | 7 | **93%** |
-| `core/creditworthiness.py` | 105 | 12 | **89%** |
+| `core/defaults.py` | 11 | 0 | **100%** |
+| `core/creditworthiness.py` | 112 | 6 | **95%** |
+| `core/engine.py` | 422 | 27 | **94%** |
+| `core/crisis_replay.py` | 141 | 8 | **94%** |
+| `core/historical_engine.py` | 349 | 28 | **92%** |
 | `core/logger.py` | 27 | 5 | **81%** |
 | `core/gemini_service.py` | 187 | 53 | **72%** |
-| `utils/formatters.py` | 36 | 2 | **94%** |
-| `utils/finance.py` | 70 | 5 | **93%** |
-| `utils/algorithms.py` | 155 | 13 | **92%** |
-| `app.py` | 257 | 22 | **91%** |
+| `utils/formatters.py` | 40 | 2 | **95%** |
+| `utils/finance.py` | 70 | 4 | **94%** |
+| `utils/algorithms.py` | 171 | 15 | **91%** |
+| `app.py` | 332 | 31 | **91%** |
 | `api/v1/endpoints.py` | 42 | 4 | **90%** |
-| **Összesen (Total)** | **1592** | **203** | **87%** |
+| **Összesen (Total)** | **1974** | **205** | **90%** |
 
 ---
 

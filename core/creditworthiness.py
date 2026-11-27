@@ -112,10 +112,9 @@ def calculate_creditworthiness(
         min_required_income = max(threshold, total_debt_service / rate_high)
 
     # 8. Hitelfedezeti arány (HFM / LTV) vizsgálata
-    # MNB 32/2014 rendelet: 90% HFM (10% önerő) a 41. életévüket be nem töltött (< 41 év) első lakásvásárlókra vagy minősített zöld lakáshitelre vonatkozik
-    is_eligible_90_ltv = is_green_certified or (
-        is_first_home_buyer and (applicant_age is None or applicant_age < 41)
-    )
+    # 32/2014. (IX. 10.) MNB rendelet (a 28/2025. (IX. 1.) MNB rendelettel módosított, 2025. szeptember 2-tól hatályos szöveg):
+    # 90% HFM (10% önerő) életkori korlátozás nélkül megilleti az első lakásvásárlókat, valamint a minősített zöld lakáshiteleket
+    is_eligible_90_ltv = is_green_certified or is_first_home_buyer
     max_allowed_ltv = 90.0 if is_eligible_90_ltv else 80.0
             
     effective_valuation = float(bank_appraised_value_huf) if (bank_appraised_value_huf and bank_appraised_value_huf > 0) else prop_price
@@ -185,7 +184,7 @@ def calculate_creditworthiness(
         )
     if not is_first_home_buyer and prop_price > 0 and current_ltv_pct > 80.0:
         recommendations.append(
-            "Amennyiben 41 év alatti (41. életévét még be nem töltött) első lakásvásárló vagy, a jogszabály 10% minimális önerőt enged meg (90% HFM), "
+            "Amennyiben első lakásvásárlónak minősülsz, a hatályos MNB rendelet életkortól függetlenül 10% minimális önerőt enged meg (90% HFM), "
             "amely azonnal jóváhagyhatóvá teheti az igénylést!"
         )
     if is_green_certified:

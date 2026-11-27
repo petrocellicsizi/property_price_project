@@ -83,6 +83,12 @@ class SimulationInputSchema(BaseModel):
         le=0.25, 
         description="Bérleti díjak éves várható növekedési üteme"
     )
+    security_deposit_months: float = Field(
+        default=2.0,
+        ge=0.0,
+        le=12.0,
+        description="Bérleti kaució mértéke a kezdeti havi bérleti díj havi többszöröseként (alapesetben 2 hónap)"
+    )
 
     # Alternatív költség és fenntartás
     opportunity_cost_rate_annual: float = Field(
@@ -136,10 +142,10 @@ class SimulationInputSchema(BaseModel):
         description="Kockázatmentes állampapír-hozam az APV adósságszolgálati diszkontáláshoz"
     )
     real_estate_discount_rate_annual: float = Field(
-        default=0.065,
+        default=0.070,
         ge=0.0,
         le=0.25,
-        description="Tőkeáttétel nélküli ingatlanpiaci diszkontráta az APV értékeléshez"
+        description="Tőkeáttétel nélküli ingatlanpiaci diszkontráta az APV értékeléshez (r_d^eff < r_RE <= r_portfólió)"
     )
     csok_plusz_principal_huf: float = Field(
         default=0.0,
