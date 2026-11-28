@@ -39,7 +39,7 @@ class QuantitativeSimulationEngine:
         forgiveness_amount: float = 0.0,
         forgiveness_month: int = 36,
     ):
-        """Francia annuitásos (vagy 1. évi kamatmoratóriumos és gyermekvállalási tőkeelengedéses CSOK Plusz) törlesztési pálya."""
+        """Francia annuitásos (vagy 1. évi tőketörlesztési moratóriumos és gyermekvállalási tőkeelengedéses CSOK Plusz) törlesztési pálya."""
         balance = np.zeros(total_months)
         interest_paid = np.zeros(total_months)
         principal_paid = np.zeros(total_months)
@@ -486,13 +486,18 @@ class QuantitativeSimulationEngine:
             else:
                 cagr_equity = (buy_net_worth[-1] / initial_budget_0) ** (1.0 / self.sim_years) - 1.0
 
-        # Módosított belső megtérülési ráta (MIRR - tőkepiaci TBSZ-újrabefektetéssel) és tiszta ingatlan-IRR:
+        # Módosított belső megtérülési ráta (zárt alakú MIRR - r_opp finanszírozási és TBSZ-újrabefektetési rátával),
+        # végvagyon-alapú hibrid saját tőke IRR és tiszta ingatlan-IRR:
+        mirr_equity = 0.0
         irr_equity = 0.0
         pure_re_irr = 0.0
         unlevered_re_irr = 0.0
         if initial_budget_0 > 0 and buy_net_worth[-1] > 0:
+            pv_neg_equity = initial_budget_0 + float(np.sum(rent_investment_monthly * df_eq_flow))
+            if pv_neg_equity > 0:
+                mirr_equity = (float(buy_net_worth[-1]) / pv_neg_equity) ** (1.0 / self.sim_years) - 1.0
             exponents = self.t
-            # 1) MIRR (hibrid ingatlan + TBSZ-újrabefektetés hozama):
+            # 1) Végvagyon-alapú hibrid saját tőke IRR (ingatlan + TBSZ-újrabefektetés belső rátája):
             low_r, high_r = -0.05, 0.15
             excess_buy_cf = -rent_investment_monthly
             term_val = float(buy_net_worth[-1])
@@ -586,7 +591,7 @@ class QuantitativeSimulationEngine:
                 "total_rent_dead_money": round(total_rent_dead_money, 0),
                 "cagr_equity_pct": round(cagr_equity * 100.0, 2),
                 "irr_equity_pct": round(irr_equity * 100.0, 2),
-                "mirr_equity_pct": round(irr_equity * 100.0, 2),
+                "mirr_equity_pct": round(mirr_equity * 100.0, 2),
                 "pure_re_irr_pct": round(pure_re_irr * 100.0, 2),
                 "unlevered_re_irr_pct": round(unlevered_re_irr * 100.0, 2),
                 "price_to_rent_ratio": round(price_to_rent, 2),

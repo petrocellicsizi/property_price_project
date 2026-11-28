@@ -541,7 +541,8 @@ def test_opponens_round3_district8_2014_deposit_and_pure_re_irr():
     assert res_2014["initial_invested_capital_huf"] == 6_354_400
 
     s_base = QuantitativeSimulationEngine(SCENARIOS["base"]["params"]).execute()["summary"]
-    assert s_base["mirr_equity_pct"] == pytest.approx(8.01, abs=0.02)
+    assert s_base["mirr_equity_pct"] == pytest.approx(7.94, abs=0.02)
+    assert s_base["irr_equity_pct"] == pytest.approx(8.01, abs=0.02)
     assert s_base["pure_re_irr_pct"] == pytest.approx(8.07, abs=0.02)
     assert s_base["unlevered_re_irr_pct"] == pytest.approx(7.73, abs=0.02)
 

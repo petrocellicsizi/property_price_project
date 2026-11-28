@@ -168,7 +168,7 @@ def calculate_metrics():
 
     csok_plusz = bool(loan.get("csok_plusz", False))
     is_first_shared_home = bool(loan.get("is_first_shared_home", False))
-    csok_price_limit = 80_000_000.0 if is_first_shared_home else 150_000_000.0
+    csok_price_limit = 100_000_000.0 if is_first_shared_home else 150_000_000.0
 
     # 518/2023. (XI. 30.) Korm. rendelet: hasznos alapterület és vételárkorlát szerinti CSOK Plusz plafon
     csok_cap = 0.0
