@@ -515,3 +515,33 @@ def test_opponens_sf01_single_source_of_truth_all_params_and_schema():
     s_base = QuantitativeSimulationEngine(SCENARIOS["base"]["params"]).execute()["summary"]
     assert s_schema["initial_equity_needed"] == s_base["initial_equity_needed"]
     assert s_schema["break_even_month"] == s_base["break_even_month"]
+
+
+def test_opponens_round3_district8_2014_deposit_and_pure_re_irr():
+    """Round 3 Opponensi javítások: VIII. kerületi 2014-es alpiaci lakbérindex (197.600 Ft kaució, 6.552.000 Ft kezdőtőke)
+    és a MIRR (8,01%), tiszta tőkeáttételes ingatlan-IRR (8,07%) és tőkeáttétel nélküli IRR (7,73%) szétválasztása."""
+    from core.historical_engine import HistoricalEngine
+
+    he = HistoricalEngine()
+    res_2014 = he.simulate(
+        start_year=2014,
+        city="Budapest",
+        district="VIII. kerület",
+        current_property_value_huf=80_600_000,
+        down_payment_pct=25.0,
+        current_rent_huf=270_000,
+        current_utilities_huf=23_400,
+        use_historical_rates=True,
+        include_acquisition_costs=True,
+        acquisition_cost_pct=5.0,
+        security_deposit_months=2.0,
+    )
+    assert res_2014["initial_capital_huf"] == 6_552_000
+    assert res_2014["security_deposit_huf"] == 197_600
+    assert res_2014["initial_invested_capital_huf"] == 6_354_400
+
+    s_base = QuantitativeSimulationEngine(SCENARIOS["base"]["params"]).execute()["summary"]
+    assert s_base["mirr_equity_pct"] == pytest.approx(8.01, abs=0.02)
+    assert s_base["pure_re_irr_pct"] == pytest.approx(8.07, abs=0.02)
+    assert s_base["unlevered_re_irr_pct"] == pytest.approx(7.73, abs=0.02)
+

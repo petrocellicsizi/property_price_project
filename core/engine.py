@@ -486,12 +486,14 @@ class QuantitativeSimulationEngine:
             else:
                 cagr_equity = (buy_net_worth[-1] / initial_budget_0) ** (1.0 / self.sim_years) - 1.0
 
-        # Valódi tőkeáttételes saját tőke belső megtérülési ráta (IRR / ROE):
-        # figyelembe veszi a t=0 induló tőkét (-E_0), az elkerült bérleti kiadást és a havi többlet-tőkebefizetéseket (-rent_investment_monthly)
+        # Módosított belső megtérülési ráta (MIRR - tőkepiaci TBSZ-újrabefektetéssel) és tiszta ingatlan-IRR:
         irr_equity = 0.0
+        pure_re_irr = 0.0
+        unlevered_re_irr = 0.0
         if initial_budget_0 > 0 and buy_net_worth[-1] > 0:
-            low_r, high_r = -0.05, 0.15
             exponents = self.t
+            # 1) MIRR (hibrid ingatlan + TBSZ-újrabefektetés hozama):
+            low_r, high_r = -0.05, 0.15
             excess_buy_cf = -rent_investment_monthly
             term_val = float(buy_net_worth[-1])
             for _ in range(60):
@@ -503,6 +505,37 @@ class QuantitativeSimulationEngine:
                 else:
                     high_r = mid_r
             irr_equity = (1.0 + 0.5 * (low_r + high_r)) ** 12.0 - 1.0
+
+            # 2) Tiszta tőkeáttételes ingatlan-IRR (TBSZ-mellékportfólió nélkül, köztes pozitív lakhatási CF-ekkel):
+            low_p, high_p = -0.05, 0.15
+            pure_cf = monthly_rent_outflow - monthly_buy_outflow
+            pure_term = float(property_equity[-1])
+            if initial_equity_needed > 0 and (pure_term > 0 or np.any(pure_cf > 0)):
+                for _ in range(60):
+                    mid_p = 0.5 * (low_p + high_p)
+                    disc_vec = (1.0 + mid_p) ** (-exponents)
+                    npv_p = -initial_equity_needed + float(np.sum(pure_cf * disc_vec)) + pure_term * float(disc_vec[-1])
+                    if npv_p > 0:
+                        low_p = mid_p
+                    else:
+                        high_p = mid_p
+                pure_re_irr = (1.0 + 0.5 * (low_p + high_p)) ** 12.0 - 1.0
+
+            # 3) Tőkeáttétel nélküli (100% saját tőkés) nettó ingatlan-IRR:
+            unlev_init = property_val_0 + initial_upfront_fees
+            unlev_cf = rent_traj - maintenance_traj
+            unlev_term = float(net_prop_terminal[-1])
+            if unlev_init > 0 and unlev_term > 0:
+                low_u, high_u = -0.05, 0.15
+                for _ in range(60):
+                    mid_u = 0.5 * (low_u + high_u)
+                    disc_vec = (1.0 + mid_u) ** (-exponents)
+                    npv_u = -unlev_init + float(np.sum(unlev_cf * disc_vec)) + unlev_term * float(disc_vec[-1])
+                    if npv_u > 0:
+                        low_u = mid_u
+                    else:
+                        high_u = mid_u
+                unlevered_re_irr = (1.0 + 0.5 * (low_u + high_u)) ** 12.0 - 1.0
             
         # LTV (Loan-to-Value) pálya
         ltv_traj = loan_balance / property_value_traj
@@ -553,6 +586,9 @@ class QuantitativeSimulationEngine:
                 "total_rent_dead_money": round(total_rent_dead_money, 0),
                 "cagr_equity_pct": round(cagr_equity * 100.0, 2),
                 "irr_equity_pct": round(irr_equity * 100.0, 2),
+                "mirr_equity_pct": round(irr_equity * 100.0, 2),
+                "pure_re_irr_pct": round(pure_re_irr * 100.0, 2),
+                "unlevered_re_irr_pct": round(unlevered_re_irr * 100.0, 2),
                 "price_to_rent_ratio": round(price_to_rent, 2),
                 "gross_yield_pct": round(gross_yield * 100.0, 2),
                 "terminal_real_buy_net_worth": round(float(real_buy_net_worth[-1]), 0),

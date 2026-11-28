@@ -218,7 +218,8 @@ class HistoricalEngine:
         start_usdhuf = start_fin['usdhuf']
         start_sp500 = start_fin['sp500']
         
-        rent_index = self.macro_data.get('rent_index', {})
+        submarket_rents = self.macro_data.get('submarket_rent_index', {})
+        rent_index = submarket_rents.get(location_key, self.macro_data.get('rent_index', {}))
         cpi_index = self.macro_data.get('cpi_index', {})
         latest_cpi_idx = cpi_index.get(latest_year_str, 1.0)
         start_cpi_idx = cpi_index.get(start_year_str, latest_cpi_idx)
@@ -246,9 +247,9 @@ class HistoricalEngine:
         # Adattömbök inicializálása
         years = [start_year]
         # Vevő vagyona Day 0-n: Ingatlan piaci érték - hitel = down_payment_huf (az illeték nem épít ingatlanvagyont)
-        real_estate_net_worth = [int(down_payment_huf)]
-        property_market_values = [int(initial_property_price)]
-        loan_balances = [int(loan_amount_huf)]
+        real_estate_net_worth = [int(round(down_payment_huf))]
+        property_market_values = [int(round(initial_property_price))]
+        loan_balances = [int(round(loan_amount_huf))]
         sp500_net_worth = [int(round(initial_budget_0))]
         sp500_hedged_net_worth = [int(round(initial_budget_0))]
         allampapir_net_worth = [int(round(initial_budget_0))]
@@ -372,18 +373,18 @@ class HistoricalEngine:
 
             # Vevő megtakarítása (amikor a vásárlás olcsóbb, mint a bérlés)
             owner_savings_balance = (owner_savings_balance * (1.0 + bond_yield)) + buy_savings_huf
-            owner_savings_values.append(int(owner_savings_balance))
+            owner_savings_values.append(int(round(owner_savings_balance)))
             
             buy_nw = current_prop_val - current_loan_balance
             ltv = (current_loan_balance / current_prop_val * 100.0) if current_prop_val > 0 else 0.0
             
-            real_estate_net_worth.append(int(buy_nw))
-            property_market_values.append(int(current_prop_val))
-            loan_balances.append(int(max(0, current_loan_balance)))
-            sp500_net_worth.append(int(rent_nw))
-            sp500_hedged_net_worth.append(int(rent_nw_hedged))
-            allampapir_net_worth.append(int(bond_nw))
-            bux_net_worth.append(int(bux_nw))
+            real_estate_net_worth.append(int(round(buy_nw)))
+            property_market_values.append(int(round(current_prop_val)))
+            loan_balances.append(int(round(max(0.0, current_loan_balance))))
+            sp500_net_worth.append(int(round(rent_nw)))
+            sp500_hedged_net_worth.append(int(round(rent_nw_hedged)))
+            allampapir_net_worth.append(int(round(bond_nw)))
+            bux_net_worth.append(int(round(bux_nw)))
             
             buy_cashflows.append(int(buy_costs / 12))
             rent_cashflows.append(int(rent_costs / 12))
@@ -400,7 +401,8 @@ class HistoricalEngine:
             cf_bond.append(-rent_invest_huf)
 
         final_re_val = real_estate_net_worth[-1]
-        final_owner_total_val = int(final_re_val + owner_savings_balance)
+        final_owner_savings_int = int(round(owner_savings_balance))
+        final_owner_total_val = final_re_val + final_owner_savings_int
         final_sp_val = sp500_net_worth[-1]
         final_sp_hedged_val = sp500_hedged_net_worth[-1]
         final_bond_val = allampapir_net_worth[-1]
@@ -515,7 +517,7 @@ class HistoricalEngine:
                 "allampapir_irr_pct": bond_irr,
                 "final_re_value": final_re_val,
                 "final_owner_total_wealth": final_owner_total_val,
-                "final_owner_savings": int(owner_savings_balance),
+                "final_owner_savings": final_owner_savings_int,
                 "final_sp_value": active_final_sp,
                 "final_sp_unhedged_value": final_sp_val,
                 "final_sp_hedged_value": final_sp_hedged_val,
