@@ -7,6 +7,67 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+    // --- 0. Sötét / Világos Téma (Dark Theme Toggle) ---
+    const btnToggleTheme = document.getElementById('btnToggleTheme');
+    const iconThemeToggle = document.getElementById('iconThemeToggle');
+    const lblThemeToggle = document.getElementById('lblThemeToggle');
+
+    function syncChartsTheme(isDark) {
+        if (typeof Chart === 'undefined') return;
+        const textColor = isDark ? '#cbd5e1' : '#475569';
+        const gridColor = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(0, 0, 0, 0.08)';
+        Chart.defaults.color = textColor;
+        Chart.defaults.borderColor = gridColor;
+
+        const instances = Chart.instances ? Object.values(Chart.instances) : [];
+        instances.forEach(chart => {
+            if (!chart || !chart.options) return;
+            if (chart.options.plugins && chart.options.plugins.legend && chart.options.plugins.legend.labels) {
+                chart.options.plugins.legend.labels.color = textColor;
+            }
+            if (chart.options.scales) {
+                Object.values(chart.options.scales).forEach(scale => {
+                    if (!scale) return;
+                    if (scale.ticks) scale.ticks.color = textColor;
+                    if (scale.title) scale.title.color = textColor;
+                    if (scale.grid) scale.grid.color = gridColor;
+                });
+            }
+            chart.update('none');
+        });
+    }
+
+    function applyTheme(theme) {
+        const isDark = theme === 'dark';
+        document.documentElement.setAttribute('data-bs-theme', isDark ? 'dark' : 'light');
+        try {
+            localStorage.setItem('calcTheme', isDark ? 'dark' : 'light');
+        } catch (e) {}
+
+        if (btnToggleTheme) {
+            btnToggleTheme.setAttribute('aria-pressed', String(isDark));
+            btnToggleTheme.classList.toggle('btn-outline-warning', isDark);
+            btnToggleTheme.classList.toggle('btn-outline-light', !isDark);
+        }
+        if (iconThemeToggle) {
+            iconThemeToggle.className = isDark ? 'bi bi-sun-fill text-warning' : 'bi bi-moon-stars-fill';
+        }
+        if (lblThemeToggle) {
+            lblThemeToggle.textContent = isDark ? 'Világos mód' : 'Sötét mód';
+        }
+        syncChartsTheme(isDark);
+    }
+
+    const initialTheme = document.documentElement.getAttribute('data-bs-theme') || 'light';
+    applyTheme(initialTheme);
+
+    if (btnToggleTheme) {
+        btnToggleTheme.addEventListener('click', () => {
+            const current = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'dark' : 'light';
+            applyTheme(current === 'dark' ? 'light' : 'dark');
+        });
+    }
+
     // --- 1. DOM Elemek ---
 
     // Helyszín és Lakatok (begépelhető input mezők)
@@ -581,16 +642,53 @@ document.addEventListener('DOMContentLoaded', () => {
         triggerPythonCalculations();
     });
 
-    // Befektetési hozam csúszka szinkron
+    // Befektetési hozam csúszka szinkron + TBSZ / Állampapír kölcsönösen kizáró logika
+    const DEFAULT_BASE_RETURN_PCT = 10.0;
+    const GOV_BOND_DEFAULT_RETURN_PCT = 5.5;
+    let savedReturnBeforeGovBond = DEFAULT_BASE_RETURN_PCT;
+
+    const chkTbsz = document.getElementById('chk_tbsz_enabled');
+    const chkGovBond = document.getElementById('chk_gov_bond_enabled');
+    const lblInvTaxStatus = document.getElementById('lblInvTaxStatus');
+
+    function setInvestmentReturnUI(ratePct) {
+        const parsed = parseFloat(ratePct);
+        const safeVal = Number.isFinite(parsed) ? parsed : DEFAULT_BASE_RETURN_PCT;
+        invReturnPct.value = safeVal.toFixed(2);
+        const minR = parseFloat(rngInvReturn.min) || 1.0;
+        const maxR = parseFloat(rngInvReturn.max) || 15.0;
+        rngInvReturn.value = Math.min(maxR, Math.max(minR, safeVal));
+        lblInvReturnBadge.textContent = `${safeVal.toFixed(2)}%`;
+    }
+
+    function updateInvestmentTaxHelperText() {
+        if (!lblInvTaxStatus) return;
+        if (chkGovBond && chkGovBond.checked) {
+            lblInvTaxStatus.textContent = 'Adómentes (0% SZJA és 0% szocho – magyar lakossági állampapír). A 5,5%-os hozam szabadon módosítható.';
+        } else if (chkTbsz && chkTbsz.checked) {
+            lblInvTaxStatus.textContent = 'Adómentes (0% SZJA és 0% szocho – egyszerűsített TBSZ modell).';
+        } else {
+            lblInvTaxStatus.textContent = 'Mindkettő kikapcsolva: 15% SZJA (Szja tv. 67/A. § ETÜ, 0% szocho) terheli a realizált hozamot.';
+        }
+    }
+
     rngInvReturn.addEventListener('input', (e) => {
-        invReturnPct.value = parseFloat(e.target.value).toFixed(2);
+        const val = parseFloat(e.target.value);
+        invReturnPct.value = val.toFixed(2);
         lblInvReturnBadge.textContent = `${invReturnPct.value}%`;
+        if (!(chkGovBond && chkGovBond.checked) && Number.isFinite(val)) {
+            savedReturnBeforeGovBond = val;
+        }
         triggerPythonCalculations();
     });
 
     invReturnPct.addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value || 0);
         rngInvReturn.value = e.target.value;
-        lblInvReturnBadge.textContent = `${parseFloat(e.target.value || 0).toFixed(2)}%`;
+        lblInvReturnBadge.textContent = `${val.toFixed(2)}%`;
+        if (!(chkGovBond && chkGovBond.checked) && Number.isFinite(val) && e.target.value !== '') {
+            savedReturnBeforeGovBond = val;
+        }
         triggerPythonCalculations();
     });
 
@@ -624,8 +722,33 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    const chkTbsz = document.getElementById('chk_tbsz_enabled');
-    if (chkTbsz) chkTbsz.addEventListener('change', triggerPythonCalculations);
+    if (chkTbsz) {
+        chkTbsz.addEventListener('change', () => {
+            if (chkTbsz.checked && chkGovBond && chkGovBond.checked) {
+                chkGovBond.checked = false;
+                setInvestmentReturnUI(savedReturnBeforeGovBond);
+            }
+            updateInvestmentTaxHelperText();
+            triggerPythonCalculations();
+        });
+    }
+
+    if (chkGovBond) {
+        chkGovBond.addEventListener('change', () => {
+            if (chkGovBond.checked) {
+                const cur = parseFloat(invReturnPct.value);
+                savedReturnBeforeGovBond = (Number.isFinite(cur) && cur > 0) ? cur : DEFAULT_BASE_RETURN_PCT;
+                if (chkTbsz) chkTbsz.checked = false;
+                setInvestmentReturnUI(GOV_BOND_DEFAULT_RETURN_PCT);
+            } else {
+                setInvestmentReturnUI(savedReturnBeforeGovBond);
+            }
+            updateInvestmentTaxHelperText();
+            triggerPythonCalculations();
+        });
+    }
+
+    updateInvestmentTaxHelperText();
 
     // Eseményfigyelők mezőváltozásokra
     propType.addEventListener('change', triggerPythonCalculations);
@@ -806,7 +929,8 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             investment: {
                 expected_return_annual_pct: parseFloat(invReturnPct.value) || 0,
-                tbsz_enabled: document.getElementById('chk_tbsz_enabled') ? document.getElementById('chk_tbsz_enabled').checked : true,
+                gov_bond_enabled: chkGovBond ? chkGovBond.checked : false,
+                tbsz_enabled: (chkGovBond && chkGovBond.checked) ? false : (chkTbsz ? chkTbsz.checked : true),
                 property_growth_pct: parseFloat(rngPropGrowth ? rngPropGrowth.value : 5.0),
                 rent_inflation_pct: parseFloat(rngRentInflation ? rngRentInflation.value : 4.0),
                 other_info: invOtherInfo ? invOtherInfo.value.trim() : "",
@@ -1886,9 +2010,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (data.investment) {
-            invReturnPct.value = data.investment.expected_return_annual_pct ?? '';
-            rngInvReturn.value = invReturnPct.value;
-            lblInvReturnBadge.textContent = `${parseFloat(invReturnPct.value).toFixed(2)}%`;
+            const loadedGovBond = Boolean(data.investment.gov_bond_enabled);
+            const loadedTbsz = loadedGovBond ? false : (data.investment.tbsz_enabled !== undefined ? Boolean(data.investment.tbsz_enabled) : true);
+            if (chkGovBond) chkGovBond.checked = loadedGovBond;
+            if (chkTbsz) chkTbsz.checked = loadedTbsz;
+
+            const loadedReturn = data.investment.expected_return_annual_pct ?? DEFAULT_BASE_RETURN_PCT;
+            setInvestmentReturnUI(loadedReturn);
+            if (!loadedGovBond) {
+                const parsedLoaded = parseFloat(loadedReturn);
+                savedReturnBeforeGovBond = Number.isFinite(parsedLoaded) ? parsedLoaded : DEFAULT_BASE_RETURN_PCT;
+            } else {
+                savedReturnBeforeGovBond = DEFAULT_BASE_RETURN_PCT;
+            }
+            updateInvestmentTaxHelperText();
             
             if (data.investment.property_growth_pct !== undefined && rngPropGrowth) {
                 rngPropGrowth.value = data.investment.property_growth_pct;
@@ -2725,7 +2860,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentRent = parseCleanNumber(document.getElementById('rent_monthly_huf').value) || 200000;
         const currentUtils = parseCleanNumber(document.getElementById('rent_utilities_huf').value) || 30000;
         const depositMonths = rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0;
-        const tbszEnabled = document.getElementById('chk_tbsz_enabled') ? document.getElementById('chk_tbsz_enabled').checked : true;
+        const govBondEnabled = chkGovBond ? chkGovBond.checked : false;
+        const tbszEnabled = govBondEnabled ? false : (chkTbsz ? chkTbsz.checked : true);
         const useHistRates = chkHistUseRates ? chkHistUseRates.checked : false;
         const includeAcqCosts = chkHistAcquisitionCosts ? chkHistAcquisitionCosts.checked : false;
         const fxHedged = chkHistFxHedged ? chkHistFxHedged.checked : false;
@@ -2746,6 +2882,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     current_utilities_huf: currentUtils,
                     security_deposit_months: depositMonths,
                     tbsz_enabled: tbszEnabled,
+                    gov_bond_enabled: govBondEnabled,
                     use_historical_rates: useHistRates,
                     include_acquisition_costs: includeAcqCosts,
                     acquisition_cost_pct: 5.0,
@@ -3063,7 +3200,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentRent = parseCleanNumber(document.getElementById('rent_monthly_huf').value) || 200000;
         const currentUtils = parseCleanNumber(document.getElementById('rent_utilities_huf').value) || 30000;
         const depositMonths = rentDepositMonths ? parseFloat(rentDepositMonths.value || 0) : 2.0;
-        const tbszEnabled = document.getElementById('chk_tbsz_enabled') ? document.getElementById('chk_tbsz_enabled').checked : true;
+        const govBondEnabled = chkGovBond ? chkGovBond.checked : false;
+        const tbszEnabled = govBondEnabled ? false : (chkTbsz ? chkTbsz.checked : true);
         const useHistRates = chkHistUseRates ? chkHistUseRates.checked : false;
         const includeAcqCosts = chkHistAcquisitionCosts ? chkHistAcquisitionCosts.checked : false;
         const fxHedged = chkHistFxHedged ? chkHistFxHedged.checked : false;
@@ -3089,6 +3227,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     current_utilities_huf: currentUtils,
                     security_deposit_months: depositMonths,
                     tbsz_enabled: tbszEnabled,
+                    gov_bond_enabled: govBondEnabled,
                     use_historical_rates: useHistRates,
                     include_acquisition_costs: includeAcqCosts,
                     acquisition_cost_pct: 5.0,

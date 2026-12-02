@@ -129,7 +129,11 @@ class SimulationInputSchema(BaseModel):
     )
     tbsz_enabled: bool = Field(
         default=True,
-        description="Tartós Befektetési Számla (TBSZ) használata gördülő 5 éves évjáratokkal"
+        description="Tartós Befektetési Számla (TBSZ) használata (egyszerűsített 0%-os adómentes modell)"
+    )
+    gov_bond_enabled: bool = Field(
+        default=False,
+        description="Magyar lakossági állampapír (adómentes, 0% SZJA és 0% szocho; TBSZ-szel kölcsönösen kizáró)"
     )
     payment_timing: str = Field(
         default="end",

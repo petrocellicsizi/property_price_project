@@ -16,6 +16,14 @@
     <!-- Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script>
+        (function () {
+            try {
+                const savedTheme = localStorage.getItem('calcTheme') || 'light';
+                document.documentElement.setAttribute('data-bs-theme', savedTheme);
+            } catch (e) {}
+        })();
+    </script>
 </head>
 <body class="bg-light">
 
@@ -30,6 +38,10 @@
             </div>
         </a>
         <div class="d-flex align-items-center gap-2">
+            <button class="btn btn-sm btn-outline-light d-flex align-items-center gap-1" type="button" id="btnToggleTheme" title="Sötét / Világos téma váltása" aria-pressed="false">
+                <i class="bi bi-moon-stars-fill" id="iconThemeToggle"></i>
+                <span id="lblThemeToggle">Sötét mód</span>
+            </button>
             <div class="dropdown">
                 <button class="btn btn-sm btn-outline-light dropdown-toggle" type="button" id="btnLoadProfile" data-bs-toggle="dropdown" aria-expanded="false">
                     <i class="bi bi-folder2-open me-1"></i> Betöltés
@@ -554,19 +566,23 @@
                                 <div class="mb-3">
                                     <div class="d-flex justify-content-between align-items-center mb-1">
                                         <label class="form-label small fw-semibold text-muted mb-0">Elvárt éves hozam (% / év)</label>
-                                        <strong class="text-info" id="lblInvReturnBadge">10.25%</strong>
+                                        <strong class="text-info" id="lblInvReturnBadge">10.00%</strong>
                                     </div>
                                     <div class="input-group mb-2">
-                                        <input type="number" class="form-control" id="inv_return_pct" min="0.0" max="25.0" step="0.25">
+                                        <input type="number" class="form-control" id="inv_return_pct" min="0.0" max="25.0" step="0.25" value="10.00">
                                         <span class="input-group-text">% / év</span>
                                     </div>
-                                    <input type="range" class="form-range" id="rngInvReturn" min="1.0" max="15.0" step="0.25" value="10.25">
+                                    <input type="range" class="form-range" id="rngInvReturn" min="1.0" max="15.0" step="0.25" value="10.00">
                                     <div class="form-check form-switch mt-2">
                                         <input class="form-check-input" type="checkbox" role="switch" id="chk_tbsz_enabled" checked>
                                         <label class="form-check-label small fw-bold text-dark" for="chk_tbsz_enabled">TBSZ számla használata (Adómentes)</label>
                                     </div>
-                                    <small class="text-muted d-block mt-1" style="font-size: 0.72rem;">
-                                        Kikapcsolva 15% SZJA terheli a befektetés hozamát.
+                                    <div class="form-check form-switch mt-1">
+                                        <input class="form-check-input" type="checkbox" role="switch" id="chk_gov_bond_enabled">
+                                        <label class="form-check-label small fw-bold text-dark" for="chk_gov_bond_enabled">Magyar Állampapír (Adómentes, alap: 5,5%)</label>
+                                    </div>
+                                    <small class="text-muted d-block mt-1" id="lblInvTaxStatus" style="font-size: 0.72rem;">
+                                        Adómentes (0% SZJA és 0% szocho – egyszerűsített TBSZ modell). Mindkettő kikapcsolásakor 15% SZJA (ETÜ, 0% szocho) kerül levonásra.
                                     </small>
                                 </div>
                                 

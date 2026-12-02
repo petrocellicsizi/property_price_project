@@ -70,3 +70,194 @@ pre#jsonInspector {
     line-height: 1.45;
 }
 
+/* ==========================================================================
+   Dark Theme (Sötét mód) — Bootstrap 5.3 [data-bs-theme="dark"] felülírások
+   ========================================================================== */
+[data-bs-theme="dark"] body,
+[data-bs-theme="dark"] body.bg-light {
+    background-color: #0f172a !important;
+    color: #e2e8f0 !important;
+}
+
+[data-bs-theme="dark"] header.navbar {
+    background-color: #0b1120 !important;
+    border-bottom: 1px solid #1e293b;
+}
+
+[data-bs-theme="dark"] .card {
+    background-color: #1e293b !important;
+    color: #e2e8f0;
+    border: 1px solid #334155 !important;
+}
+
+[data-bs-theme="dark"] .card:hover {
+    box-shadow: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-bs-theme="dark"] .card-header.bg-white,
+[data-bs-theme="dark"] .modal-footer.bg-white,
+[data-bs-theme="dark"] .bg-white {
+    background-color: #1e293b !important;
+    color: #e2e8f0 !important;
+}
+
+[data-bs-theme="dark"] .bg-light {
+    background-color: #162032 !important;
+    color: #e2e8f0 !important;
+}
+
+[data-bs-theme="dark"] .card.bg-primary,
+[data-bs-theme="dark"] .card.bg-success,
+[data-bs-theme="dark"] .card.bg-info,
+[data-bs-theme="dark"] .card.bg-warning,
+[data-bs-theme="dark"] .card.bg-danger {
+    border-color: transparent !important;
+}
+
+[data-bs-theme="dark"] .card.bg-primary { background-color: #1d4ed8 !important; }
+[data-bs-theme="dark"] .card.bg-success { background-color: #15803d !important; }
+[data-bs-theme="dark"] .card.bg-info    { background-color: #0e7490 !important; }
+[data-bs-theme="dark"] .card.bg-warning { background-color: #eab308 !important; color: #0f172a !important; }
+
+[data-bs-theme="dark"] .text-dark {
+    color: #f1f5f9 !important;
+}
+
+/* Sárga / világos kiemelő háttereken maradjon sötét a felirat a kontraszt miatt */
+[data-bs-theme="dark"] .bg-warning .text-dark,
+[data-bs-theme="dark"] .bg-warning .text-dark-50,
+[data-bs-theme="dark"] .badge.bg-warning.text-dark,
+[data-bs-theme="dark"] .badge.bg-info.text-dark,
+[data-bs-theme="dark"] .btn-outline-warning.text-dark {
+    color: #0f172a !important;
+}
+
+[data-bs-theme="dark"] .btn-outline-warning.text-dark {
+    color: #fbbf24 !important;
+    border-color: #f59e0b !important;
+}
+[data-bs-theme="dark"] .btn-outline-warning.text-dark:hover {
+    background-color: #f59e0b !important;
+    color: #0f172a !important;
+}
+
+[data-bs-theme="dark"] .text-muted {
+    color: #94a3b8 !important;
+}
+
+[data-bs-theme="dark"] .border,
+[data-bs-theme="dark"] .border-top,
+[data-bs-theme="dark"] .border-bottom,
+[data-bs-theme="dark"] .border-light-subtle {
+    border-color: #334155 !important;
+}
+
+[data-bs-theme="dark"] .nav-tabs {
+    border-bottom-color: #334155;
+}
+[data-bs-theme="dark"] .nav-tabs .nav-link {
+    color: #94a3b8;
+}
+[data-bs-theme="dark"] .nav-tabs .nav-link:hover {
+    color: #e2e8f0;
+    border-color: #334155 #334155 transparent;
+}
+[data-bs-theme="dark"] .nav-tabs .nav-link.active {
+    background-color: #1e293b;
+    color: #f8fafc;
+    border-color: #334155 #334155 #1e293b;
+}
+
+[data-bs-theme="dark"] .form-control,
+[data-bs-theme="dark"] .form-select {
+    background-color: #0f172a !important;
+    color: #f1f5f9 !important;
+    border-color: #334155 !important;
+}
+[data-bs-theme="dark"] .form-control:disabled,
+[data-bs-theme="dark"] .form-select:disabled {
+    background-color: #172033 !important;
+    color: #94a3b8 !important;
+}
+[data-bs-theme="dark"] .input-group-text {
+    background-color: #162032 !important;
+    color: #cbd5e1 !important;
+    border-color: #334155 !important;
+}
+
+[data-bs-theme="dark"] .bg-info-subtle {
+    background-color: rgba(14, 165, 233, 0.14) !important;
+    border-color: rgba(56, 189, 248, 0.35) !important;
+}
+[data-bs-theme="dark"] .bg-warning-subtle {
+    background-color: rgba(245, 158, 11, 0.16) !important;
+    color: #fde68a !important;
+    border-color: rgba(245, 158, 11, 0.35) !important;
+}
+[data-bs-theme="dark"] .bg-secondary-subtle {
+    background-color: rgba(148, 163, 184, 0.18) !important;
+    color: #e2e8f0 !important;
+}
+[data-bs-theme="dark"] .bg-primary-subtle {
+    background-color: rgba(59, 130, 246, 0.18) !important;
+    color: #93c5fd !important;
+}
+[data-bs-theme="dark"] .bg-success-subtle {
+    background-color: rgba(34, 197, 94, 0.18) !important;
+    color: #86efac !important;
+}
+[data-bs-theme="dark"] .bg-danger-subtle {
+    background-color: rgba(239, 68, 68, 0.18) !important;
+    color: #fca5a5 !important;
+}
+
+[data-bs-theme="dark"] .table {
+    --bs-table-bg: #1e293b;
+    --bs-table-striped-bg: #162032;
+    --bs-table-hover-bg: #26354d;
+    --bs-table-color: #e2e8f0;
+    --bs-table-border-color: #334155;
+    color: #e2e8f0;
+}
+[data-bs-theme="dark"] .table-light,
+[data-bs-theme="dark"] .table-light > th,
+[data-bs-theme="dark"] .table-light > td {
+    --bs-table-bg: #162032;
+    --bs-table-color: #f1f5f9;
+    background-color: #162032 !important;
+    color: #f1f5f9 !important;
+}
+
+[data-bs-theme="dark"] .dropdown-menu {
+    background-color: #1e293b;
+    border-color: #334155;
+}
+[data-bs-theme="dark"] .dropdown-item {
+    color: #e2e8f0;
+}
+[data-bs-theme="dark"] .dropdown-item:hover {
+    background-color: #26354d;
+    color: #ffffff;
+}
+
+[data-bs-theme="dark"] .modal-content {
+    background-color: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155 !important;
+}
+
+[data-bs-theme="dark"] #aiChatWidget {
+    background: #1e293b !important;
+    border-color: #334155 !important;
+    color: #e2e8f0;
+}
+[data-bs-theme="dark"] #chatMessages {
+    background-color: #0f172a !important;
+}
+[data-bs-theme="dark"] .badge.bg-light.text-dark {
+    background-color: #162032 !important;
+    color: #e2e8f0 !important;
+    border-color: #334155 !important;
+}
+
+

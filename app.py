@@ -265,7 +265,8 @@ def calculate_metrics():
         "initial_rent_monthly": rent_monthly,
         "security_deposit_months": deposit_months,
         "opportunity_cost_rate_annual": inv_return_pct / 100.0,
-        "tbsz_enabled": inv.get("tbsz_enabled", True),
+        "gov_bond_enabled": bool(inv.get("gov_bond_enabled", False)),
+        "tbsz_enabled": False if bool(inv.get("gov_bond_enabled", False)) else bool(inv.get("tbsz_enabled", True)),
         "payment_timing": inv.get("payment_timing", "end"),
     }
     if "risk_free_rate_annual_pct" in inv and inv.get("risk_free_rate_annual_pct") is not None:
@@ -335,7 +336,8 @@ def historical_simulation():
     loan_term_years = int(payload.get("loan_term_years", 20))
     current_rent_huf = float(payload.get("current_rent_huf", 200000))
     current_utilities_huf = float(payload.get("current_utilities_huf", 30000))
-    tbsz_enabled = payload.get("tbsz_enabled", True)
+    gov_bond_enabled = bool(payload.get("gov_bond_enabled", False))
+    tbsz_enabled = bool(payload.get("tbsz_enabled", True)) or gov_bond_enabled
     use_historical_rates = payload.get("use_historical_rates", False)
     include_acquisition_costs = payload.get("include_acquisition_costs", False)
     acquisition_cost_pct = float(payload.get("acquisition_cost_pct", 5.0))
@@ -383,7 +385,8 @@ def historical_rolling_windows():
     loan_term_years = int(payload.get("loan_term_years", 20))
     current_rent_huf = float(payload.get("current_rent_huf", 200000))
     current_utilities_huf = float(payload.get("current_utilities_huf", 30000))
-    tbsz_enabled = payload.get("tbsz_enabled", True)
+    gov_bond_enabled = bool(payload.get("gov_bond_enabled", False))
+    tbsz_enabled = bool(payload.get("tbsz_enabled", True)) or gov_bond_enabled
     use_historical_rates = payload.get("use_historical_rates", False)
     include_acquisition_costs = payload.get("include_acquisition_costs", False)
     acquisition_cost_pct = float(payload.get("acquisition_cost_pct", 5.0))

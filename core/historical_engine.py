@@ -239,6 +239,10 @@ class HistoricalEngine:
         sp500_shares_hedged = (investable_capital / start_usdhuf) / start_sp500
         allampapir_balance = investable_capital
         bux_balance = investable_capital
+
+        owner_sp500_shares = (owner_init_extra / start_usdhuf) / start_sp500
+        owner_sp500_shares_hedged = (owner_init_extra / start_usdhuf) / start_sp500
+        owner_bond_balance = owner_init_extra
         
         initial_monthly_buy = monthly_mortgage + (initial_property_price * 0.01 / 12.0) + (current_utilities_huf * (start_cpi_idx / latest_cpi_idx))
         initial_monthly_rent = start_pure_rent_monthly + (current_utilities_huf * (start_cpi_idx / latest_cpi_idx))
@@ -255,6 +259,9 @@ class HistoricalEngine:
         allampapir_net_worth = [int(round(initial_budget_0))]
         bux_net_worth = [int(round(initial_budget_0))]
         owner_savings_values = [int(round(owner_init_extra))]
+        owner_savings_sp500_values = [int(round(owner_init_extra))]
+        owner_savings_hedged_values = [int(round(owner_init_extra))]
+        owner_savings_bond_values = [int(round(owner_init_extra))]
         
         buy_cashflows = [int(initial_monthly_buy)]
         rent_cashflows = [int(initial_monthly_rent)]
@@ -263,6 +270,8 @@ class HistoricalEngine:
         ltv_values = [round(min(100.0, max(0.0, initial_ltv)), 1)]
         
         cf_re = [-initial_budget_0]
+        cf_re_hedged = [-initial_budget_0]
+        cf_re_bond = [-initial_budget_0]
         cf_sp = [-initial_budget_0]
         cf_bond = [-initial_budget_0]
         cf_sp_hedged = [-initial_budget_0]
@@ -271,7 +280,7 @@ class HistoricalEngine:
         cum_dead_buy = float(upfront_fees_huf)
         cum_dead_rent = 0.0
         total_invested_sp500_huf = investable_capital
-        owner_savings_balance = owner_init_extra
+        total_invested_owner_huf = owner_init_extra
         total_rent_paid = 0.0
         total_interest_paid = 0.0
         total_maintenance_paid = 0.0
@@ -371,9 +380,25 @@ class HistoricalEngine:
             bux_balance = (bux_balance * bux_growth) + rent_invest_huf
             bux_nw = bux_balance + security_deposit_huf
 
-            # Vevő megtakarítása (amikor a vásárlás olcsóbb, mint a bérlés)
-            owner_savings_balance = (owner_savings_balance * (1.0 + bond_yield)) + buy_savings_huf
-            owner_savings_values.append(int(round(owner_savings_balance)))
+            # Vevő megtakarítása szimmetrikus ceteris paribus újrabefektetéssel (S&P 500 unhedged, CIP hedged és állampapír)
+            total_invested_owner_huf += buy_savings_huf
+            owner_sp500_shares *= (1.0 + dividend_yield)
+            if buy_savings_huf > 0:
+                owner_sp500_shares += (buy_savings_huf / y_usdhuf) / y_sp500
+            owner_sp_nw = owner_sp500_shares * y_sp500 * y_usdhuf
+
+            owner_sp500_shares_hedged *= (1.0 + dividend_yield + cip_carry)
+            if buy_savings_huf > 0:
+                owner_sp500_shares_hedged += (buy_savings_huf / start_usdhuf) / y_sp500
+            owner_sph_nw = owner_sp500_shares_hedged * y_sp500 * start_usdhuf
+
+            owner_bond_balance = (owner_bond_balance * (1.0 + bond_yield)) + buy_savings_huf
+
+            active_owner_sav = owner_sph_nw if fx_hedged else owner_sp_nw
+            owner_savings_values.append(int(round(active_owner_sav)))
+            owner_savings_sp500_values.append(int(round(owner_sp_nw)))
+            owner_savings_hedged_values.append(int(round(owner_sph_nw)))
+            owner_savings_bond_values.append(int(round(owner_bond_balance)))
             
             buy_nw = current_prop_val - current_loan_balance
             ltv = (current_loan_balance / current_prop_val * 100.0) if current_prop_val > 0 else 0.0
@@ -396,13 +421,16 @@ class HistoricalEngine:
             # - Mind a tőkepiaci portfóliónál, mind az ingatlannál kizárólag a bérléshez viszonyított tényleges többlet-tőkebefizetés (-rent_invest_huf) külső cash-flow!
             #   Amikor az ingatlan fenntartása olcsóbbá válik a bérletnél, a képződő buy_savings_huf az ingatlan belső lakbér-hozadékának újrabefektetése, nem újabb külső tőkeinjekció.
             cf_re.append(-rent_invest_huf)
+            cf_re_hedged.append(-rent_invest_huf)
+            cf_re_bond.append(-rent_invest_huf)
             cf_sp.append(-rent_invest_huf)
             cf_sp_hedged.append(-rent_invest_huf)
             cf_bond.append(-rent_invest_huf)
 
         final_re_val = real_estate_net_worth[-1]
-        final_owner_savings_int = int(round(owner_savings_balance))
-        final_owner_total_val = final_re_val + final_owner_savings_int
+        final_owner_sp_int = owner_savings_sp500_values[-1]
+        final_owner_sph_int = owner_savings_hedged_values[-1]
+        final_owner_bond_int = owner_savings_bond_values[-1]
         final_sp_val = sp500_net_worth[-1]
         final_sp_hedged_val = sp500_hedged_net_worth[-1]
         final_bond_val = allampapir_net_worth[-1]
@@ -421,30 +449,52 @@ class HistoricalEngine:
             bux_profit = max(0.0, (final_bux_val - security_deposit_huf) - total_invested_sp500_huf)
             final_bux_val -= int(bux_profit * 0.15)
             bux_net_worth[-1] = int(final_bux_val)
+
+            own_sp_profit = max(0.0, final_owner_sp_int - total_invested_owner_huf)
+            final_owner_sp_int -= int(own_sp_profit * 0.15)
+            owner_savings_sp500_values[-1] = int(final_owner_sp_int)
+
+            own_sph_profit = max(0.0, final_owner_sph_int - total_invested_owner_huf)
+            final_owner_sph_int -= int(own_sph_profit * 0.15)
+            owner_savings_hedged_values[-1] = int(final_owner_sph_int)
+
+        final_owner_savings_int = final_owner_sph_int if fx_hedged else final_owner_sp_int
+        owner_savings_values[-1] = int(final_owner_savings_int)
+        final_owner_total_sp = final_re_val + final_owner_sp_int
+        final_owner_total_sph = final_re_val + final_owner_sph_int
+        final_owner_total_bond = final_re_val + final_owner_bond_int
+        final_owner_total_val = final_owner_total_sph if fx_hedged else final_owner_total_sp
         
         # Ha a felhasználó a fedezett módot választotta fő S&P 500-ként
         display_sp_values = sp500_hedged_net_worth if fx_hedged else sp500_net_worth
         active_final_sp = final_sp_hedged_val if fx_hedged else final_sp_val
         
         if len(cf_re) > 1:
-            cf_re[-1] += final_owner_total_val
+            cf_re[-1] += final_owner_total_sp
+            cf_re_hedged[-1] += final_owner_total_sph
+            cf_re_bond[-1] += final_owner_total_bond
             cf_sp[-1] += final_sp_val
             cf_sp_hedged[-1] += final_sp_hedged_val
             cf_bond[-1] += final_bond_val
             
-        re_irr = calculate_irr(cf_re)
+        re_irr_sp = calculate_irr(cf_re)
+        re_irr_sph = calculate_irr(cf_re_hedged)
+        re_irr_bond = calculate_irr(cf_re_bond)
+        re_irr = re_irr_sph if fx_hedged else re_irr_sp
         sp_irr = calculate_irr(cf_sp)
         sp_hedged_irr = calculate_irr(cf_sp_hedged)
         bond_irr = calculate_irr(cf_bond)
         
         years_diff = end_year - start_year
         
-        re_total_growth_pct = ((final_re_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
+        re_total_growth_pct = ((final_owner_total_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
         sp_total_growth_pct = ((final_sp_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
         sp_hedged_total_growth_pct = ((final_sp_hedged_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
         bond_total_growth_pct = ((final_bond_val / initial_budget_0) - 1) * 100 if initial_budget_0 > 0 else 0
         
-        re_cagr = ((final_re_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_re_val > 0 and initial_budget_0 > 0 else 0
+        pure_re_cagr = ((final_re_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_re_val > 0 and initial_budget_0 > 0 else 0
+        re_cagr = ((final_owner_total_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_owner_total_val > 0 and initial_budget_0 > 0 else 0
+        re_cagr_bond = ((final_owner_total_bond / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_owner_total_bond > 0 and initial_budget_0 > 0 else 0
         sp_cagr = ((final_sp_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_val > 0 and initial_budget_0 > 0 else 0
         sp_hedged_cagr = ((final_sp_hedged_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_sp_hedged_val > 0 and initial_budget_0 > 0 else 0
         bond_cagr = ((final_bond_val / initial_budget_0) ** (1/years_diff) - 1) * 100 if years_diff > 0 and final_bond_val > 0 and initial_budget_0 > 0 else 0
@@ -463,13 +513,18 @@ class HistoricalEngine:
         usdhuf_growth = ((end_usdhuf / start_usdhuf) - 1) * 100 if start_usdhuf > 0 else 0
         sp_huf_growth_unleveraged = ((end_sp_huf / start_sp_huf) - 1) * 100 if start_sp_huf > 0 else 0
 
-        # Devizahatás forrásbontása (Currency Attribution Breakdown - Idea 4)
-        dividend_compound_est_pct = ((1.015 ** years_diff) - 1.0) * 100.0 if years_diff > 0 else 0.0
+        # Multiplikatív deviza- és osztalékhozam forrásbontás: (1 + R_USD)*(1 + R_FX)*(1 + R_div) - 1
+        div_factor = (1.015 ** years_diff) if years_diff > 0 else 1.0
+        dividend_compound_est_pct = (div_factor - 1.0) * 100.0
+        total_huf_tr_pct = (((1.0 + sp_usd_growth / 100.0) * (1.0 + usdhuf_growth / 100.0) * div_factor) - 1.0) * 100.0
+        interaction_cross_pct = total_huf_tr_pct - (sp_usd_growth + usdhuf_growth + dividend_compound_est_pct)
         currency_attribution = {
             "usd_price_gain_pct": round(sp_usd_growth, 1),
             "fx_gain_pct": round(usdhuf_growth, 1),
             "dividend_est_gain_pct": round(dividend_compound_est_pct, 1),
-            "total_unhedged_market_growth_pct": round(sp_huf_growth_unleveraged, 1)
+            "interaction_cross_gain_pct": round(interaction_cross_pct, 1),
+            "total_unhedged_market_growth_pct": round(sp_huf_growth_unleveraged, 1),
+            "total_unhedged_return_with_div_pct": round(total_huf_tr_pct, 1),
         }
 
         return {
@@ -506,18 +561,29 @@ class HistoricalEngine:
                 "sp_hedged_total_growth_pct": sp_hedged_total_growth_pct,
                 "allampapir_total_growth_pct": bond_total_growth_pct,
                 "re_cagr_pct": re_cagr,
+                "pure_re_cagr_pct": pure_re_cagr,
+                "re_cagr_vs_bond_pct": re_cagr_bond,
                 "sp_cagr_pct": sp_hedged_cagr if fx_hedged else sp_cagr,
                 "sp_unhedged_cagr_pct": sp_cagr,
                 "sp_hedged_cagr_pct": sp_hedged_cagr,
                 "allampapir_cagr_pct": bond_cagr,
                 "re_irr_pct": re_irr,
+                "re_irr_vs_sp500_pct": re_irr_sp,
+                "re_irr_vs_sp500_hedged_pct": re_irr_sph,
+                "re_irr_vs_bond_pct": re_irr_bond,
                 "sp_irr_pct": sp_hedged_irr if fx_hedged else sp_irr,
                 "sp_unhedged_irr_pct": sp_irr,
                 "sp_hedged_irr_pct": sp_hedged_irr,
                 "allampapir_irr_pct": bond_irr,
                 "final_re_value": final_re_val,
                 "final_owner_total_wealth": final_owner_total_val,
+                "final_owner_total_vs_sp500": final_owner_total_sp,
+                "final_owner_total_vs_sp500_hedged": final_owner_total_sph,
+                "final_owner_total_vs_bond": final_owner_total_bond,
                 "final_owner_savings": final_owner_savings_int,
+                "final_owner_savings_sp500": final_owner_sp_int,
+                "final_owner_savings_hedged": final_owner_sph_int,
+                "final_owner_savings_bond": final_owner_bond_int,
                 "final_sp_value": active_final_sp,
                 "final_sp_unhedged_value": final_sp_val,
                 "final_sp_hedged_value": final_sp_hedged_val,

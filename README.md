@@ -6,7 +6,7 @@
   [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
   [![Flask](https://img.shields.io/badge/flask-3.1.3-%23000.svg?style=flat&logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
   [![Coverage](https://img.shields.io/badge/coverage-90%25-brightgreen.svg)](https://pytest-cov.readthedocs.io/)
-  [![Tests](https://img.shields.io/badge/tests-92%20passed-success.svg)](https://docs.pytest.org/)
+  [![Tests](https://img.shields.io/badge/tests-93%20passed-success.svg)](https://docs.pytest.org/)
   [![Bootstrap](https://img.shields.io/badge/bootstrap-5.3-%238511FA.svg?style=flat&logo=bootstrap&logoColor=white)](https://getbootstrap.com/)
   [![Google Gemini AI](https://img.shields.io/badge/Google_Gemini-3.5__Flash__Lite_%26_3.8__Flash-orange.svg)](https://ai.google.dev/)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -196,7 +196,7 @@ calc_flask/
 
 ## 🧪 Tesztelés és Minőségbiztosítás (90% Test Coverage)
 
-A projekt átfogó, 92 tesztes automatizált tesztcsomaggal rendelkezik, amely az összes pénzügyi formulát, bérleti kauciós (forgótőke) invariánst, válságszimulációt, hitelképességi határértéket, REST API végpontot és AI hibakezelési forgatókönyvet vizsgálja.
+A projekt átfogó, 93 tesztes automatizált tesztcsomaggal rendelkezik, amely az összes pénzügyi formulát, az egyszerűsített adómentes TBSZ / Magyar Állampapír és 15% ETÜ SZJA adózási logikát, bérleti kauciós (forgótőke) invariánsokat, válságszimulációt, hitelképességi határértéket, REST API végpontot és AI hibakezelési forgatókönyvet vizsgálja.
 
 ### Tesztek futtatása:
 ```bash
@@ -212,17 +212,17 @@ pytest -v --cov=core --cov=utils --cov=api --cov=app
 | :--- | :---: | :---: | :---: |
 | `core/defaults.py` | 11 | 0 | **100%** |
 | `core/creditworthiness.py` | 112 | 6 | **95%** |
-| `core/historical_engine.py` | 351 | 18 | **95%** |
-| `core/engine.py` | 449 | 27 | **94%** |
+| `core/historical_engine.py` | 397 | 18 | **95%** |
+| `core/engine.py` | 432 | 26 | **94%** |
 | `core/crisis_replay.py` | 141 | 8 | **94%** |
 | `utils/formatters.py` | 40 | 2 | **95%** |
 | `utils/finance.py` | 70 | 4 | **94%** |
 | `utils/algorithms.py` | 171 | 15 | **91%** |
-| `app.py` | 332 | 31 | **91%** |
+| `app.py` | 334 | 31 | **91%** |
 | `api/v1/endpoints.py` | 42 | 4 | **90%** |
 | `core/gemini_service.py` | 187 | 53 | **72%** |
 | Segédmodulok (`fetch_historical_data`, `logger`, `config`, `__init__`) | 97 | 27 | **72%** |
-| **Összesen (Total)** | **2.003** | **195** | **90%** |
+| **Összesen (Total)** | **2.034** | **194** | **90%** |
 
 ---
 

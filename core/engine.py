@@ -275,7 +275,12 @@ class QuantitativeSimulationEngine:
         buy_init_invested = initial_budget_0 - initial_equity_needed
 
         r_opp_annual = max(-0.95, min(1.50, float(self.params.get("opportunity_cost_rate_annual", 0.07))))
-        is_tbsz = bool(self.params.get("tbsz_enabled", True))
+        is_gov_bond = bool(self.params.get("gov_bond_enabled", False))
+        # A TBSZ és az Állampapír kölcsönösen kizáró opciók: ha Állampapír aktív, a TBSZ kikapcsolt
+        is_tbsz = False if is_gov_bond else bool(self.params.get("tbsz_enabled", True))
+        # Adómentesség: TBSZ (Szja tv. 67/B. §) vagy 2019.06.01. utáni magyar lakossági állampapír -> 0% adó;
+        # mindkettő kikapcsolása esetén normál értékpapírszámla (Szja tv. 67/A. § ETÜ -> 15% SZJA, 0% szocho)
+        is_tax_free = is_tbsz or is_gov_bond
         payment_timing = str(self.params.get("payment_timing", "end")).lower()
         is_annuity_due = payment_timing in ("begin", "due", "annuity_due", "esedekes")
         r_opp_m = (1.0 + r_opp_annual)**(1.0 / 12.0) - 1.0
@@ -308,76 +313,43 @@ class QuantitativeSimulationEngine:
         buy_portfolio = np.zeros(self.total_months)
         btl_portfolio = np.zeros(self.total_months)
         
-        # Gördülő éves TBSZ-kohorszok (Szja tv. 67/B. §) vs. normál ÉP számla (Szja tv. 67/A. § ETÜ 15% SZJA)
-        n_cohorts = self.sim_years
-        rent_c_gross = np.zeros(n_cohorts)
-        rent_c_inv = np.zeros(n_cohorts)
-        buy_c_gross = np.zeros(n_cohorts)
-        buy_c_inv = np.zeros(n_cohorts)
-        rent_c_gross[0] = rent_init_invested
-        rent_c_inv[0] = rent_init_invested
-        buy_c_gross[0] = buy_init_invested
-        buy_c_inv[0] = buy_init_invested
+        # Egyszerűsített tőkepiaci adózási logika:
+        # - TBSZ vagy Magyar Állampapír aktív: 0% adó (teljes adómentes kamatos kamat)
+        # - Mindkettő inaktív (normál ÉP számla, Szja tv. 67/A. § ETÜ): 15% SZJA a realizált hozamra (0% szocho)
+        rent_gross = rent_init_invested
+        rent_inv_cum = rent_init_invested
+        buy_gross = buy_init_invested
+        buy_inv_cum = buy_init_invested
         btl_wealth = buy_init_invested
         btl_inv_cum = buy_init_invested
 
-        if not is_tbsz:
-            headline_tax_rate = 0.15
-        elif self.total_months < 48:
-            headline_tax_rate = 0.28
-        elif self.total_months < 72:
-            headline_tax_rate = 0.18
-        else:
-            headline_tax_rate = 0.0
-
-        cohort_indices = np.arange(n_cohorts)
+        headline_tax_rate = 0.0 if is_tax_free else 0.15
 
         for m in range(self.total_months):
-            c_cur = min(m // 12, n_cohorts - 1)
-            s = c_cur + 1
-
             if is_annuity_due:
-                rent_c_gross[c_cur] += rent_investment_monthly[m]
-                rent_c_inv[c_cur] += rent_investment_monthly[m]
-                rent_c_gross[:s] *= (1.0 + r_opp_m)
-
-                buy_c_gross[c_cur] += buy_investment_monthly[m]
-                buy_c_inv[c_cur] += buy_investment_monthly[m]
-                buy_c_gross[:s] *= (1.0 + r_opp_m)
+                rent_gross = (rent_gross + rent_investment_monthly[m]) * (1.0 + r_opp_m)
+                buy_gross = (buy_gross + buy_investment_monthly[m]) * (1.0 + r_opp_m)
             else:
-                rent_c_gross[:s] *= (1.0 + r_opp_m)
-                rent_c_gross[c_cur] += rent_investment_monthly[m]
-                rent_c_inv[c_cur] += rent_investment_monthly[m]
+                rent_gross = rent_gross * (1.0 + r_opp_m) + rent_investment_monthly[m]
+                buy_gross = buy_gross * (1.0 + r_opp_m) + buy_investment_monthly[m]
 
-                buy_c_gross[:s] *= (1.0 + r_opp_m)
-                buy_c_gross[c_cur] += buy_investment_monthly[m]
-                buy_c_inv[c_cur] += buy_investment_monthly[m]
+            rent_inv_cum += rent_investment_monthly[m]
+            buy_inv_cum += buy_investment_monthly[m]
 
-            if is_tbsz:
-                # Szja tv. 67/B. §: a számlanyitás éve (0. gyűjtőév, 12 hó) nem számít bele a 36/60 hónapos lekötési időszakba
-                lekotesi_months = (m + 1) - (cohort_indices[:s] + 1) * 12
-                c_tax_rates = np.where(lekotesi_months >= 60, 0.0, np.where(lekotesi_months >= 36, 0.18, 0.28))
-                rent_gains = np.maximum(0.0, rent_c_gross[:s] - rent_c_inv[:s])
-                rent_tbsz_portfolio[m] = float(np.sum(rent_c_gross[:s] - rent_gains * c_tax_rates))
-
-                buy_gains = np.maximum(0.0, buy_c_gross[:s] - buy_c_inv[:s])
-                buy_portfolio[m] = float(np.sum(buy_c_gross[:s] - buy_gains * c_tax_rates))
+            if is_tax_free:
+                rent_tbsz_portfolio[m] = rent_gross
+                buy_portfolio[m] = buy_gross
             else:
-                rent_tot_g = float(np.sum(rent_c_gross[:s]))
-                rent_tot_i = float(np.sum(rent_c_inv[:s]))
-                rent_tbsz_portfolio[m] = rent_tot_g - max(0.0, rent_tot_g - rent_tot_i) * 0.15
+                rent_tbsz_portfolio[m] = rent_gross - max(0.0, rent_gross - rent_inv_cum) * 0.15
+                buy_portfolio[m] = buy_gross - max(0.0, buy_gross - buy_inv_cum) * 0.15
 
-                buy_tot_g = float(np.sum(buy_c_gross[:s]))
-                buy_tot_i = float(np.sum(buy_c_inv[:s]))
-                buy_portfolio[m] = buy_tot_g - max(0.0, buy_tot_g - buy_tot_i) * 0.15
-            
             btl_inv_cum += btl_investment_monthly[m]
             if btl_wealth >= 0:
                 btl_wealth = (btl_wealth + btl_investment_monthly[m]) * (1.0 + r_opp_m) if is_annuity_due else btl_wealth * (1.0 + r_opp_m) + btl_investment_monthly[m]
             else:
                 borrow_rate_m = r_loan_m if r_loan_m > 0 else 0.05 / 12.0
                 btl_wealth = (btl_wealth + btl_investment_monthly[m]) * (1.0 + borrow_rate_m) if is_annuity_due else btl_wealth * (1.0 + borrow_rate_m) + btl_investment_monthly[m]
-            if not is_tbsz and btl_wealth > 0:
+            if not is_tax_free and btl_wealth > 0:
                 btl_portfolio[m] = btl_wealth - max(0.0, btl_wealth - max(0.0, btl_inv_cum)) * 0.15
             else:
                 btl_portfolio[m] = btl_wealth
@@ -412,7 +384,7 @@ class QuantitativeSimulationEngine:
                 durable_year = round(durable_month / 12.0, 2)
                 break
 
-        # A (8) egyenlet értelmében kizárólag a tartós fordulópont (durable_month) minősül megtérülésnek
+        # A (9) egyenlet értelmében kizárólag a tartós fordulópont (durable_month) minősül megtérülésnek
         bep_month = durable_month
         bep_year = durable_year
 
@@ -551,10 +523,22 @@ class QuantitativeSimulationEngine:
         real_buy_net_worth = buy_net_worth / ((1.0 + g_cpi_m)**self.t)
         real_rent_net_worth = rent_portfolio / ((1.0 + g_cpi_m)**self.t)
         
-        # Price-to-Rent Ratio és Bruttó Hozam
+        # Price-to-Rent Ratio, Bruttó Hozam és 1. évi teljes vs. folyó működési ROE
         annual_rent = rent_initial_monthly * 12.0
         price_to_rent = property_val_0 / annual_rent if annual_rent > 0 else 0.0
         gross_yield = annual_rent / property_val_0 if property_val_0 > 0 else 0.0
+
+        w0_liquidation = (property_val_0 * (1.0 - sale_fee_rate)) - loan_principal_0 + buy_init_invested
+        yr1_idx = min(11, self.total_months - 1)
+        yr1_excess_outflow = float(np.sum(rent_investment_monthly[:yr1_idx + 1]))
+        roe_year1_total = (
+            (float(buy_net_worth[yr1_idx]) - initial_budget_0 - yr1_excess_outflow) / initial_budget_0
+            if initial_budget_0 > 0 else 0.0
+        )
+        roe_year1_operating = (
+            (float(buy_net_worth[yr1_idx]) - w0_liquidation - yr1_excess_outflow) / w0_liquidation
+            if w0_liquidation > 0 else 0.0
+        )
 
         # Éves mintavételezés a grafikonokhoz (hogy a JSON válasz kompakt és gyors maradjon)
         sample_step = 1  # 360 adatpont havi felbontásban teljesen jól kezelhető a kliensen
@@ -594,6 +578,8 @@ class QuantitativeSimulationEngine:
                 "mirr_equity_pct": round(mirr_equity * 100.0, 2),
                 "pure_re_irr_pct": round(pure_re_irr * 100.0, 2),
                 "unlevered_re_irr_pct": round(unlevered_re_irr * 100.0, 2),
+                "roe_year1_total_pct": round(roe_year1_total * 100.0, 2),
+                "roe_year1_operating_pct": round(roe_year1_operating * 100.0, 2),
                 "price_to_rent_ratio": round(price_to_rent, 2),
                 "gross_yield_pct": round(gross_yield * 100.0, 2),
                 "terminal_real_buy_net_worth": round(float(real_buy_net_worth[-1]), 0),
@@ -605,6 +591,10 @@ class QuantitativeSimulationEngine:
                 "npv_risk_adjusted_rent": round(float(dcf_risk_adj_rent[-1]), 0),
                 "npv_risk_adjusted_advantage_buy": round(float(dcf_risk_adj_buy[-1] - dcf_risk_adj_rent[-1]), 0),
                 "payment_timing": "begin" if is_annuity_due else "end",
+                "tbsz_enabled": is_tbsz,
+                "gov_bond_enabled": is_gov_bond,
+                "tax_free_investment": is_tax_free,
+                "applied_investment_tax_rate_pct": round(headline_tax_rate * 100.0, 1),
             },
             "trajectories": {
                 "month": self.t[sampled_indices].tolist(),

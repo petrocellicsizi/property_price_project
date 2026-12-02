@@ -405,11 +405,11 @@ def test_opponens_mf05_durable_break_even_no_false_fallback():
 
 
 def test_opponens_mf06_tbsz_gyujtoev_72_months_and_irr_roe():
-    """MF-06: Szja tv. 67/B. § 0. gyűjtőév (72. hónaptól 0% adó), bérleti kaució és valódi saját tőke IRR mutató."""
+    """MF-06: Egyszerűsített adómentes TBSZ (0% adó), bérleti kaució és 1. évi teljes vs. működési ROE."""
     p_no_dep = dict(SCENARIOS["base"]["params"], security_deposit_months=0.0)
     s_no_dep = QuantitativeSimulationEngine(p_no_dep).execute()["summary"]
-    assert s_no_dep["break_even_month"] == 100
-    assert s_no_dep["break_even_year"] == 8.33
+    assert s_no_dep["break_even_month"] == 104
+    assert s_no_dep["break_even_year"] == 8.67
 
     p = dict(SCENARIOS["base"]["params"])
     res = QuantitativeSimulationEngine(p).execute()
@@ -417,7 +417,11 @@ def test_opponens_mf06_tbsz_gyujtoev_72_months_and_irr_roe():
     assert s["security_deposit_months"] == 2.0
     assert s["security_deposit_huf"] == 540_000.0
     assert s["initial_rent_invested_huf"] == 29_260_000.0
-    assert s["break_even_month"] <= 100
+    assert s["break_even_month"] == 101
+    assert s["break_even_year"] == 8.42
+    assert s["roe_year1_total_pct"] == pytest.approx(-26.46, abs=0.05)
+    assert s["roe_year1_operating_pct"] == pytest.approx(15.71, abs=0.05)
+    assert s["applied_investment_tax_rate_pct"] == 0.0
     assert "irr_equity_pct" in s
     assert 7.5 < s["irr_equity_pct"] < 12.0
 
@@ -434,14 +438,15 @@ def test_opponens_round2_security_deposit_everywhere_and_apv_hierarchy(client):
     assert schema_defaults.real_estate_discount_rate_annual == pytest.approx(0.070)
     assert schema_defaults.real_estate_discount_rate_annual > eff_debt_rate
 
-    # 2. 30 éves előretekintő motor: 540.000 Ft kamatmentes kaució egzakt elmaradt kamatos kamata = 540.000 * (1.07^30 - 1)
+    # 2. 30 éves előretekintő motor (egyszerűsített 0% adójú TBSZ):
+    # A 2 havi kaució (540.000 Ft) elmaradt 30 éves kamatos kamat hozama pontosan 540.000 * (1,07^30 - 1) = 3.570.618 Ft.
     p0 = dict(SCENARIOS["base"]["params"], security_deposit_months=0.0)
     p2 = dict(SCENARIOS["base"]["params"], security_deposit_months=2.0)
     s0 = QuantitativeSimulationEngine(p0).execute()["summary"]
     s2 = QuantitativeSimulationEngine(p2).execute()["summary"]
 
     expected_opp_loss_30y = 540_000.0 * ((1.07 ** 30) - 1.0)
-    assert (s0["terminal_rent_net_worth"] - s2["terminal_rent_net_worth"]) == pytest.approx(expected_opp_loss_30y, abs=2.0)
+    assert (s0["terminal_rent_net_worth"] - s2["terminal_rent_net_worth"]) == pytest.approx(expected_opp_loss_30y, abs=5.0)
     assert s2["npv_rent"] < s0["npv_rent"]
     assert s2["npv_risk_adjusted_rent"] < s0["npv_risk_adjusted_rent"]
 
@@ -479,7 +484,7 @@ def test_opponens_round2_security_deposit_everywhere_and_apv_hierarchy(client):
 
 
 def test_opponens_mf07_historical_irr_and_babavaro_liability():
-    """MF-07: Historikus ingatlan-IRR nem bünteti negatív CF-ként a megtakarított lakbért, Babaváró pedig tőketartozás."""
+    """MF-07: Historikus szimmetrikus ceteris paribus újrabefektetés, teljes vagyon-CAGR >= IRR > tiszta ingatlan-CAGR, Babaváró tőketartozás."""
     from core.historical_engine import HistoricalEngine
 
     he = HistoricalEngine()
@@ -488,7 +493,15 @@ def test_opponens_mf07_historical_irr_and_babavaro_liability():
         down_payment_pct=25.0, current_rent_huf=270_000, current_utilities_huf=23_400,
         use_historical_rates=True, include_acquisition_costs=True, acquisition_cost_pct=5.0
     )
-    assert h_res["kpi"]["re_irr_pct"] > h_res["kpi"]["re_cagr_pct"]
+    kpi = h_res["kpi"]
+    assert kpi["re_cagr_pct"] == pytest.approx(28.06, abs=0.05)
+    assert kpi["re_irr_pct"] == pytest.approx(27.40, abs=0.05)
+    assert kpi["re_cagr_vs_bond_pct"] == pytest.approx(27.75, abs=0.05)
+    assert kpi["re_irr_vs_bond_pct"] == pytest.approx(27.08, abs=0.05)
+    assert kpi["pure_re_cagr_pct"] == pytest.approx(26.74, abs=0.05)
+    assert kpi["re_cagr_pct"] >= kpi["re_irr_pct"] > kpi["pure_re_cagr_pct"]
+    assert kpi["currency_attribution"]["total_unhedged_return_with_div_pct"] == pytest.approx(405.6, abs=0.2)
+    assert kpi["currency_attribution"]["interaction_cross_gain_pct"] == pytest.approx(151.3, abs=0.3)
 
     p_bv = dict(
         SCENARIOS["base"]["params"],
@@ -541,8 +554,50 @@ def test_opponens_round3_district8_2014_deposit_and_pure_re_irr():
     assert res_2014["initial_invested_capital_huf"] == 6_354_400
 
     s_base = QuantitativeSimulationEngine(SCENARIOS["base"]["params"]).execute()["summary"]
-    assert s_base["mirr_equity_pct"] == pytest.approx(7.94, abs=0.02)
-    assert s_base["irr_equity_pct"] == pytest.approx(8.01, abs=0.02)
+    assert s_base["mirr_equity_pct"] == pytest.approx(7.95, abs=0.02)
+    assert s_base["irr_equity_pct"] == pytest.approx(8.02, abs=0.02)
     assert s_base["pure_re_irr_pct"] == pytest.approx(8.07, abs=0.02)
     assert s_base["unlevered_re_irr_pct"] == pytest.approx(7.73, abs=0.02)
+
+
+def test_simplified_tbsz_gov_bond_and_taxable_etf(client):
+    """Egyszerűsített adózási logika: TBSZ (0%), Magyar Állampapír (0%, TBSZ-szel kölcsönösen kizáró), normál ETÜ (15% SZJA)."""
+    base = dict(SCENARIOS["base"]["params"])
+
+    s_tbsz = QuantitativeSimulationEngine(dict(base, tbsz_enabled=True, gov_bond_enabled=False)).execute()["summary"]
+    s_bond_same_rate = QuantitativeSimulationEngine(dict(base, tbsz_enabled=False, gov_bond_enabled=True)).execute()["summary"]
+    s_both_flags = QuantitativeSimulationEngine(dict(base, tbsz_enabled=True, gov_bond_enabled=True)).execute()["summary"]
+    s_taxable = QuantitativeSimulationEngine(dict(base, tbsz_enabled=False, gov_bond_enabled=False)).execute()["summary"]
+
+    # 1. TBSZ és Állampapír azonos hozamnál egyaránt 0% adót von le -> azonos végvagyon
+    assert s_tbsz["tax_free_investment"] is True
+    assert s_tbsz["applied_investment_tax_rate_pct"] == 0.0
+    assert s_bond_same_rate["tax_free_investment"] is True
+    assert s_bond_same_rate["applied_investment_tax_rate_pct"] == 0.0
+    assert s_bond_same_rate["terminal_rent_net_worth"] == s_tbsz["terminal_rent_net_worth"]
+
+    # 2. Kölcsönös kizárás a backendben is: gov_bond_enabled=True kikapcsolja tbsz_enabled-et
+    assert s_both_flags["gov_bond_enabled"] is True
+    assert s_both_flags["tbsz_enabled"] is False
+    assert s_both_flags["applied_investment_tax_rate_pct"] == 0.0
+
+    # 3. Mindkettő kikapcsolva -> 15% ETÜ SZJA levonás a hozamból
+    assert s_taxable["tax_free_investment"] is False
+    assert s_taxable["applied_investment_tax_rate_pct"] == 15.0
+    assert s_taxable["terminal_rent_net_worth"] < s_tbsz["terminal_rent_net_worth"]
+
+    # 4. Állampapír 5,5% alaphozammal API végponton keresztül
+    rv = client.post("/api/calculate", json={
+        "investment": {
+            "expected_return_annual_pct": 5.5,
+            "tbsz_enabled": True,
+            "gov_bond_enabled": True,
+        }
+    })
+    assert rv.status_code == 200
+    sim_sum = rv.get_json()["raw"]["simulation"]["summary"]
+    assert sim_sum["gov_bond_enabled"] is True
+    assert sim_sum["tbsz_enabled"] is False
+    assert sim_sum["applied_investment_tax_rate_pct"] == 0.0
+
 
